@@ -1753,11 +1753,21 @@ export async function generateLeizProFollowup(opts: { workspaceId: string; conta
   const n = st.regua!.sent;
   const followupKey = `${st.regua!.startAt}#${n}`;
   // Ja gerado (ex.: descartado pela equipa = parar a regua): nao repetir.
+  // Falhado (ex.: fora das 24 h com o modelo por aprovar) ou descartado por ter
+  // ficado 24 h por enviar: volta a tentar, mas so 12 horas depois da falha.
   const exists = await prisma.aiSalesSuggestion.findFirst({
-    where: { contactId: opts.contactId, actionPayload: { path: ['followupKey'], equals: followupKey } },
+    where: {
+      contactId: opts.contactId, actionPayload: { path: ['followupKey'], equals: followupKey }, status: { not: 'FAILED' },
+      OR: [{ errorDetail: null }, { NOT: { errorDetail: { startsWith: 'Descartada: mais de 24 horas' } } }],
+    },
     select: { id: true },
   });
   if (exists) return null;
+  const failedRecently = await prisma.aiSalesSuggestion.findFirst({
+    where: { contactId: opts.contactId, actionPayload: { path: ['followupKey'], equals: followupKey }, status: 'FAILED', createdAt: { gte: new Date(Date.now() - 12 * 3_600_000) } },
+    select: { id: true },
+  });
+  if (failedRecently) return null;
   // A equipa escreveu ao estudante depois de a regua arrancar (ex.: respondeu
   // a mao com a Leiz desligada): a regua para, para nao repetir o que disse.
   if (await teamWroteAfterState(opts.workspaceId, opts.contactId)) return null;
