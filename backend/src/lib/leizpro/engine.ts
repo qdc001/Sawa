@@ -20,7 +20,7 @@
 
 import prisma from '../prisma';
 import {
-  T, PDF_MARK, SUPER_NERD_PRICES, EXTRA_SUBJECT_PRICE, PACKAGES, AVAILABLE_SUBJECTS, type TemplateKey,
+  T, PDF_MARK, SUPER_NERD_PRICES, EXTRA_SUBJECT_PRICE, PACKAGES, AVAILABLE_SUBJECTS, IN_PRODUCTION_SUBJECTS, type TemplateKey,
 } from './guide';
 import { loadTexts, type Texts } from './texts';
 import { subjectListOnly, findSubjects, NOT_YES } from './understand';
@@ -240,10 +240,20 @@ function packageLabel(count: number, months: 1 | 2): string {
 
 // Mensagem do PDF (1.5.3): com o PDF se estiver no catalogo, senao em texto.
 // Fecha com o dia combinado (amanha as 18h): a regua conta a partir dai.
+const isAvailable = (s: string) => (AVAILABLE_SUBJECTS as readonly string[]).includes(s);
+// Disciplinas do exame dele (do edital ou das que disse).
+function examList(st: LeizProState): string[] {
+  return examSubjects(st.university, st.course) || (st.examSubjects?.length ? st.examSubjects : []);
+}
+// Disciplinas do exame que ainda estao em producao (28/11: Geografia, Ingles, Frances).
+export function missingExamSubjects(st: LeizProState): string[] {
+  return examList(st).filter((s) => !isAvailable(s));
+}
+
 function capitulo1(st: LeizProState): string {
-  if (st.hardSubject) return `o capítulo 1 de ${st.hardSubject}`;
-  const exam = (examSubjects(st.university, st.course) || (st.examSubjects?.length ? st.examSubjects : null));
-  if (exam) return `o capítulo 1 de ${joinOr(exam)}`;
+  if (st.hardSubject && isAvailable(st.hardSubject)) return `o capítulo 1 de ${st.hardSubject}`;
+  const exam = examList(st).filter(isAvailable);
+  if (exam.length) return `o capítulo 1 de ${joinOr(exam)}`;
   return 'o capítulo 1 da disciplina em que tens mais dificuldade';
 }
 
@@ -254,6 +264,10 @@ function joinOr(subjects: string[]): string {
 }
 
 function sendPackages(st: LeizProState, reason: string): Decision {
+  const exam = examList(st);
+  if (exam.length && !exam.some(isAvailable)) {
+    return handoff(st, `as disciplinas do exame (${exam.join(', ')}) ainda estao em producao: a equipa decide o que oferecer`);
+  }
   const slot = decisionSlot();
   const s2: LeizProState = { ...st, offered: [slot], regua: { startAt: slot.iso, sent: 0 } };
   const d = say('packagesPdf', s2, 'pdf_sent', reason, { capitulo1: capitulo1(s2) });
@@ -266,6 +280,10 @@ export function packagesTextParts(st: LeizProState): string[] {
 
 // Pacote escolhido -> canais de pagamento (3.2).
 function choosePackage(st: LeizProState, count: number, months: 1 | 2, reason: string): Decision {
+  const exam = examList(st);
+  if (exam.length && !exam.some(isAvailable)) {
+    return handoff(st, `quer pagar mas as disciplinas do exame (${exam.join(', ')}) ainda estao em producao`);
+  }
   const label = packageLabel(count, months);
   const valor = priceFor(count, months);
   const s2: LeizProState = {
@@ -279,6 +297,10 @@ function choosePackage(st: LeizProState, count: number, months: 1 | 2, reason: s
 
 // Modo Super Nerd: pergunta disciplinas e duracao e diz UM valor (3.1 / 3.1.1).
 function superNerd(st: LeizProState, reason: string): Decision {
+  const exam0 = examList(st);
+  if (exam0.length && !exam0.some(isAvailable)) {
+    return handoff(st, `${reason}: as disciplinas do exame (${exam0.join(', ')}) ainda estao em producao`);
+  }
   const entering = st.step !== 'sn_choice';
   const base: LeizProState = {
     ...st,
@@ -1072,6 +1094,7 @@ function guideFacts(): string {
   if (hit) return hit;
   const st: LeizProState = { ...INITIAL_STATE };
   const lines: string[] = [packagesTextParts(st).filter((p) => p.trim() !== PDF_MARK && !hasPlaceholders([p])).join(' ')];
+  lines.push(`Disciplinas com conteúdo na plataforma: ${AVAILABLE_SUBJECTS.join(', ')}. Ainda em produção (não estão disponíveis, não se vendem): ${IN_PRODUCTION_SUBJECTS.join(', ')}.`);
   for (const k of FACT_KEYS) {
     if (!CUR[k]) continue;
     const parts = fill(CUR[k], st, vars(st)).filter((p) => p.trim() !== PDF_MARK && !hasPlaceholders([p]));
@@ -1088,6 +1111,11 @@ export function checkImprovised(parts: string[], facts: string): string | null {
   if (!parts.length || parts.length > 3) return 'tem de ter 1 a 3 mensagens';
   if (parts.some((p) => p.length > 450) || parts.join(' ').length > 900) return 'texto demasiado longo';
   if (hasPlaceholders(parts) || /[[\]{}<>]/.test(parts.join(' '))) return 'campos por preencher';
+  {
+    const n = norm(parts.join(' '));
+    const prod = IN_PRODUCTION_SUBJECTS.find((s) => n.includes(norm(s)));
+    if (prod && /\bmzn\b|pacote|pagamento|canais/.test(n)) return `fala de pacote ou pagamento com ${prod}, que ainda esta em producao`;
+  }
   const all = parts.join(' ');
   const factDigits = facts.replace(/(\d)[\s.](?=\d)/g, '$1');
   for (const m of all.replace(/(\d)[\s.](?=\d)/g, '$1').matchAll(/\d{2,}/g)) {
@@ -1264,6 +1292,15 @@ export async function runTurn(state: LeizProState, text: string, workspaceId?: s
         d = decideChecked(u);
       }
     } else so = { used: false, why };   // so registado (para medir quantas iriam)
+  }
+  // Falou de uma disciplina ainda em producao (guia: "A de [DISCIPLINA EM FALTA]
+  // ainda nao esta disponivel. Estamos a preparar o conteudo.").
+  const prodSubjects = [...new Set([...(u.missingSubjects || []), ...findSubjects(text).missing])]
+    .filter((s) => (IN_PRODUCTION_SUBJECTS as readonly string[]).includes(s));
+  if (prodSubjects.length && (d.action === 'send_text' || d.action === 'send_pdf')
+    && !d.parts.some((p) => /ainda n[aã]o est[aá] dispon/i.test(p))) {
+    const lst = prodSubjects.length === 1 ? `A de ${prodSubjects[0]} ainda não está disponível` : `As de ${prodSubjects.join(' e ')} ainda não estão disponíveis`;
+    d.parts = [`${lst}. Estamos a preparar o conteúdo.`, ...d.parts];
   }
   // A regua so continua enquanto ele esta a decidir o pacote (pdf_sent).
   if (d.next.step !== 'pdf_sent') d.next = { ...d.next, regua: null };

@@ -443,6 +443,7 @@ export async function runLeizProFollowups(io: any): Promise<void> {
         console.error('[leizpro] regua falhou para', r.contactId, e?.message || e);
       }
     }
+    await runPayDayReport().catch((e) => console.error('[leizpro] relatorio de pagamentos falhou:', e?.message || e));
     const disabledCache = new Map<string, string[]>();
     await runAccessMessages(io, async (ws, c) => {
       if (!disabledCache.has(ws)) {
@@ -484,4 +485,64 @@ export async function resumeUnansweredAfterRestart(io: any): Promise<number> {
   }
   if (n) console.log(`[leizpro] reinicio: ${n} conversa(s) sem resposta retomada(s)`);
   return n;
+}
+
+// Relatorio do fim do dia (28/11): quantos estudantes disseram hoje quando
+// pagam, e quais, para o numero de handoff (Leizy > configuracao). Sai uma vez
+// por dia, entre as 20h30 e as 21h de Maputo.
+const reportSentFor = new Map<string, string>();
+export async function runPayDayReport(now = new Date()): Promise<void> {
+  const { maputoHour } = await import('./fuTiming');
+  const h = maputoHour(now);
+  if (h < 20.5 || h >= 21) return;
+  const dayKey = new Date(now.getTime() + 2 * 3_600_000).toISOString().slice(0, 10);
+  const dayStart = new Date(`${dayKey}T00:00:00+02:00`);
+  const { leizProWorkspaceIds } = await import('./engine');
+  for (const workspaceId of await leizProWorkspaceIds()) {
+    if (reportSentFor.get(workspaceId) === dayKey) continue;
+    reportSentFor.set(workspaceId, dayKey);
+    const ws = await prisma.workspace.findUnique({ where: { id: workspaceId } });
+    const phone = (ws as any)?.aiHandoffContactPhone?.trim();
+    if (!ws || !phone) continue;
+    const today = await prisma.aiSalesSuggestion.findMany({
+      where: { workspaceId, modelUsed: { startsWith: 'leizpro' }, status: { notIn: ['DISCARDED', 'FAILED'] }, createdAt: { gte: dayStart } },
+      orderBy: { createdAt: 'desc' },
+      select: { contactId: true, createdAt: true, actionPayload: true },
+    });
+    const rows: Array<{ name: string; last4: string; pkg: string | null; day: Date }> = [];
+    const seen = new Set<string>();
+    for (const s of today) {
+      if (seen.has(s.contactId)) continue;
+      const st = (s.actionPayload as any)?.leizpro;
+      const day = st?.step === 'paying' && st?.payFollow?.day ? new Date(st.payFollow.day) : null;
+      if (!day) continue;
+      seen.add(s.contactId);
+      // Ja tinha este dia antes de hoje: nao e confirmacao nova.
+      const before = await prisma.aiSalesSuggestion.findFirst({
+        where: { contactId: s.contactId, modelUsed: { startsWith: 'leizpro' }, status: { notIn: ['DISCARDED', 'FAILED'] }, createdAt: { lt: dayStart } },
+        orderBy: { createdAt: 'desc' }, select: { actionPayload: true },
+      });
+      if ((before?.actionPayload as any)?.leizpro?.payFollow?.day === st.payFollow.day) continue;
+      const c = await prisma.contact.findUnique({ where: { id: s.contactId }, select: { firstName: true, lastName: true, whatsapp: true, phone: true } });
+      rows.push({
+        name: [c?.firstName, c?.lastName].filter(Boolean).join(' ') || 'Sem nome',
+        last4: String(c?.whatsapp || c?.phone || '').replace(/\D/g, '').slice(-4),
+        pkg: st.pkg || null, day,
+      });
+    }
+    rows.sort((a, b) => a.day.getTime() - b.day.getTime());
+    const fmt = (d: Date) => d.toLocaleDateString('pt-PT', { timeZone: 'Africa/Maputo', weekday: 'short', day: '2-digit', month: '2-digit' });
+    const head = `📊 *Pagamentos combinados hoje (${fmt(now)})*`;
+    const body = rows.length
+      ? `${rows.length} estudante${rows.length > 1 ? 's disseram' : ' disse'} quando paga${rows.length > 1 ? 'm' : ''}:\n` +
+        rows.map((r) => `• ${r.name} (…${r.last4})${r.pkg ? ` · ${r.pkg}` : ''} · paga ${fmt(r.day)}`).join('\n')
+      : 'Hoje nenhum estudante disse quando paga.';
+    try {
+      const { sendWhatsAppToDestination } = await import('../dailyTaskDigest');
+      const ok = await sendWhatsAppToDestination(ws, phone, `${head}\n\n${body}`);
+      console.log(`[leizpro] relatorio de pagamentos (${dayKey}): ${rows.length} estudante(s), enviado=${ok}`);
+    } catch (e: any) {
+      console.error('[leizpro] relatorio de pagamentos falhou:', e?.message || e);
+    }
+  }
 }

@@ -18,9 +18,12 @@
 
 export const ASSISTANT_NAME = 'Sherone';
 
+// Disciplinas com conteudo na plataforma (28/11). As outras estao em producao:
+// a Sherone diz que ainda nao estao disponiveis e nao vende pacotes delas.
 export const AVAILABLE_SUBJECTS = [
-  'Matemática', 'Física', 'Química', 'Biologia', 'Português', 'História', 'Geografia', 'Filosofia', 'Inglês', 'Francês',
+  'Matemática', 'Física', 'Química', 'Biologia', 'Português', 'História', 'Filosofia',
 ] as const;
+export const IN_PRODUCTION_SUBJECTS = ['Geografia', 'Inglês', 'Francês'] as const;
 
 export const SITE = 'znerd.heysawa.com';
 

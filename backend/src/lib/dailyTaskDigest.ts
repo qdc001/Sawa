@@ -191,6 +191,17 @@ function buildMessage(userName: string, buckets: DigestBuckets, template?: Parti
 // - JID acabado em @s.whatsapp.net → tal como está.
 // - Caso contrário → dígitos do telefone.
 export async function sendWhatsAppToDestination(workspace: any, destination: string, body: string): Promise<boolean> {
+  // WhatsApp oficial como canal principal (28/11): os avisos para um numero saem
+  // pela API (a Evolution esta restringida). Grupos (@g.us) so pela Evolution.
+  if (!destination.includes('@')) {
+    const { cloudPrimary } = await import('./metaCloud');
+    if (await cloudPrimary(workspace.id).catch(() => false)) {
+      const { sendWhatsAppOut } = await import('./whatsappSend');
+      const r = await sendWhatsAppOut(workspace.id, destination.replace(/\D/g, ''), body, 'TEXT');
+      if (!r.ok) console.error('aviso por WhatsApp (API oficial) falhou:', r.error);
+      return r.ok;
+    }
+  }
   const evo = await prisma.integration.findFirst({
     where: { workspaceId: workspace.id, type: 'WEBHOOK', name: { contains: 'evolution', mode: 'insensitive' }, isActive: true },
   });
