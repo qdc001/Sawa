@@ -26,7 +26,12 @@ export type DefenseCfg = {
   // Por colaborador (id de User): minimo proprio de sessoes (null = o geral) e horario em que pode participar
   // (from/to em horas; null = todo o dia). Sessoes fora do horario nao contam para o minimo e nao se podem marcar.
   people: Record<string, PersonRule>;
+  // Salas online (numeros): aceitam varias sessoes a mesma hora.
+  onlineRooms: number[];
+  // Horarios trancados: nesses dias da semana e horas nao se marcam sessoes (ex.: almoco, sessao media).
+  blocks: TimeBlock[];
 };
+export type TimeBlock = { days: number[]; from: number; to: number; label: string };
 export type PersonRule = { minChoices: number | null; from: number | null; to: number | null };
 export type GateRule = { daysBefore: number; time: string | null };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -53,7 +58,15 @@ export function defenseCfg(s: { defenseConfig: any }): DefenseCfg {
         ? { daysBefore: x.daysBefore, time: typeof x.time === 'string' && HHMM.test(x.time) ? x.time : null } : d;
     }),
     people: c.people && typeof c.people === 'object' ? c.people : {},
+    onlineRooms: Array.isArray(c.onlineRooms) ? c.onlineRooms.filter((n: any) => Number.isInteger(n)) : [],
+    blocks: Array.isArray(c.blocks) ? c.blocks.filter((b: any) => b && Array.isArray(b.days) && Number.isInteger(b.from) && Number.isInteger(b.to)) : [],
   };
+}
+export const isOnlineRoom = (cfg: DefenseCfg, room: number) => cfg.onlineRooms.includes(room);
+// Horario trancado que apanha esta hora (sessoes de 1 hora: trancada se a hora comeca dentro do bloco).
+export function blockAt(cfg: DefenseCfg, day: string, hour: number): TimeBlock | undefined {
+  const d = dow(day);
+  return cfg.blocks.find((b) => b.days.includes(d) && hour >= b.from && hour < b.to);
 }
 const dow = (day: string) => new Date(`${day}T00:00:00.000Z`).getUTCDay();
 export function hoursFor(day: string, cfg: DefenseCfg): number[] {
@@ -93,12 +106,14 @@ const sessionInclude = {
   student: { select: { id: true, code: true, name: true, project: true, whatsapp: true, contactId: true } },
   associate: { select: { id: true, name: true, userId: true } },
   participants: { include: { user: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' as const } },
+  _count: { select: { comments: true } },
 };
 function dto(s: any) {
   return {
     id: s.id, day: s.day, hour: s.hour, room: s.room, number: s.number ?? null, title: s.title, notes: s.notes, studentId: s.studentId, contactId: s.contactId,
     student: s.student, participants: s.participants.map((p: any) => ({ userId: p.userId, name: p.user?.name || '' })),
     associateId: s.associateId, associate: s.associate || null, slidesUrl: s.slidesUrl, slidesName: s.slidesName, slidesAt: s.slidesAt,
+    status: s.status ?? null, statusById: s.statusById ?? null, statusAt: s.statusAt ?? null, commentCount: s._count?.comments ?? 0,
   };
 }
 
@@ -214,6 +229,33 @@ router.put('/config', adminOnly, async (req: AuthRequest, res: Response, next) =
       }
       cfg.people = out;
     }
+    const roomCount = data.defenseRooms ?? (await getSettings(workspaceId)).defenseRooms;
+    if (b.onlineRooms !== undefined) {
+      if (!Array.isArray(b.onlineRooms)) throw new AppError('Salas online inválidas', 400);
+      const next = [...new Set<number>(b.onlineRooms.map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= roomCount))];
+      // Uma sala que deixa de ser online nao pode ficar com duas sessoes a mesma hora.
+      for (const room of cur.onlineRooms.filter((r) => !next.includes(r))) {
+        const list = await prisma.defenseSession.findMany({ where: { workspaceId, room, day: { gte: maputoNow().day } }, select: { day: true, hour: true } });
+        const seen = new Set<string>();
+        for (const x of list) {
+          const k = `${x.day}|${x.hour}`;
+          if (seen.has(k)) throw new AppError(`${cur.roomNames[room - 1]?.trim() || `Sala ${room}`} tem várias sessões a ${x.day.slice(8, 10)}/${x.day.slice(5, 7)} às ${x.hour}h. Mude-as antes de a tirar de online.`, 409);
+          seen.add(k);
+        }
+      }
+      cfg.onlineRooms = next.sort((a, c) => a - c);
+    } else cfg.onlineRooms = cur.onlineRooms.filter((r) => r <= roomCount);
+    if (b.blocks !== undefined) {
+      if (!Array.isArray(b.blocks) || b.blocks.length > 30) throw new AppError('Horários trancados inválidos', 400);
+      cfg.blocks = b.blocks.map((x: any, i: number) => {
+        const days = [...new Set<number>((Array.isArray(x?.days) ? x.days : []).map(Number).filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
+        const from = Number(x?.from), to = Number(x?.to);
+        const label = typeof x?.label === 'string' ? x.label.trim().slice(0, 40) : '';
+        if (!days.length) throw new AppError(`Horário trancado ${i + 1}${label ? ` (${label})` : ''}: escolhe pelo menos um dia`, 400);
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > 24 || to <= from) throw new AppError(`Horário trancado ${i + 1}${label ? ` (${label})` : ''}: o fim tem de ser depois do início`, 400);
+        return { days, from, to, label };
+      });
+    }
     if (b.roomNames !== undefined) {
       if (!Array.isArray(b.roomNames)) throw new AppError('Nomes das salas inválidos', 400);
       cfg.roomNames = b.roomNames.slice(0, MAX_ROOMS).map((n: any) => (typeof n === 'string' ? n.trim().slice(0, 40) : ''));
@@ -230,7 +272,7 @@ router.put('/config', adminOnly, async (req: AuthRequest, res: Response, next) =
     emit(req);
     // Sessoes ja marcadas que ficaram fora do novo horario (nao sao apagadas).
     const future = await prisma.defenseSession.findMany({ where: { workspaceId, day: { gte: maputoNow().day } }, select: { day: true, hour: true } });
-    res.json({ ok: true, outside: future.filter((x) => !hoursFor(x.day, cfg).includes(x.hour)).length });
+    res.json({ ok: true, outside: future.filter((x) => !hoursFor(x.day, cfg).includes(x.hour) || blockAt(cfg, x.day, x.hour)).length });
   } catch (e) { next(e); }
 });
 
@@ -246,7 +288,7 @@ router.get('/week', async (req: AuthRequest, res: Response, next) => {
   } catch (e) { next(e); }
 });
 
-async function slotFields(workspaceId: string, b: any, cur?: { day: string; hour: number; room: number }) {
+async function slotFields(workspaceId: string, b: any, cur?: { id: string; day: string; hour: number; room: number }) {
   const s = await getSettings(workspaceId);
   const cfg = defenseCfg(s);
   const day = b.day !== undefined ? validDay(b.day) : cur!.day;
@@ -258,8 +300,20 @@ async function slotFields(workspaceId: string, b: any, cur?: { day: string; hour
     const d = cfg.schedule[dow(day)];
     throw new AppError(d.on ? `À ${WEEKDAYS[dow(day)]} as sessões são das ${d.start}h às ${d.end}h` : `Não há sessões à ${WEEKDAYS[dow(day)]}`, 400);
   }
+  if (!unchanged) {
+    const blk = blockAt(cfg, day, hour);
+    if (blk) throw new AppError(`Horário trancado${blk.label ? ` (${blk.label})` : ''}: à ${WEEKDAYS[dow(day)]} das ${blk.from}h às ${blk.to}h não se marcam sessões.`, 400);
+  }
   if (!Number.isInteger(room) || room < 1 || room > s.defenseRooms) throw new AppError('Sala inválida', 400);
-  return { day, hour, room };
+  return { day, hour, room, online: isOnlineRoom(cfg, room) };
+}
+
+// Fora da sala online so ha uma sessao por sala e hora. O bloqueio evita duas marcacoes ao mesmo tempo.
+async function lockSlot(tx: any, workspaceId: string, slot: { day: string; hour: number; room: number; online: boolean }, excludeId?: string) {
+  if (slot.online) return;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`defense|${workspaceId}|${slot.day}|${slot.hour}|${slot.room}`}))`;
+  const taken = await tx.defenseSession.findFirst({ where: { workspaceId, day: slot.day, hour: slot.hour, room: slot.room, ...(excludeId ? { id: { not: excludeId } } : {}) }, select: { id: true } });
+  if (taken) throw new AppError('Já há uma sessão nessa sala a essa hora.', 409);
 }
 
 async function studentFor(workspaceId: string, b: any) {
@@ -326,7 +380,7 @@ router.post('/sessions', async (req: AuthRequest, res: Response, next) => {
   try {
     const workspaceId = req.user!.workspaceId;
     const b = req.body || {};
-    const slot = await slotFields(workspaceId, b);
+    const { online, ...slot } = await slotFields(workspaceId, b);
     const { studentAssociateId, ...st } = await studentFor(workspaceId, b);
     // Sem escolha, o responsavel e o associado do estudante.
     const associateId = b.associateId !== undefined ? await associateFor(workspaceId, b.associateId) : studentAssociateId;
@@ -334,8 +388,11 @@ router.post('/sessions', async (req: AuthRequest, res: Response, next) => {
     const prev = await studentNext(workspaceId, st.studentId);
     const number = b.number !== undefined && b.number !== null && b.number !== '' ? sessionNumber(b.number) : prev.number;
     const slides = b.slidesUrl ? slidesFields(b) : !b.noSlides && prev.slidesUrl ? { slidesUrl: prev.slidesUrl, slidesName: prev.slidesName, slidesAt: new Date() } : {};
-    const created = await prisma.defenseSession.create({
-      data: { workspaceId, ...slot, ...st, number, associateId, ...slides, notes: text(b.notes), createdById: req.user!.id }, include: sessionInclude,
+    const created = await prisma.$transaction(async (tx) => {
+      await lockSlot(tx, workspaceId, { ...slot, online });
+      return tx.defenseSession.create({
+        data: { workspaceId, ...slot, ...st, number, associateId, ...slides, notes: text(b.notes), createdById: req.user!.id }, include: sessionInclude,
+      });
     }).catch((e) => { throw conflict(e); });
     // O responsavel pelo estudante faz parte da sessao por defeito.
     const responsibleNote = await addResponsible(req, created.id, created.associate?.userId);
@@ -350,7 +407,8 @@ router.patch('/sessions/:id', adminOnly, async (req: AuthRequest, res: Response,
     const cur = await prisma.defenseSession.findFirst({ where: { id: req.params.id, workspaceId } });
     if (!cur) throw new AppError('Sessão não encontrada', 404);
     const b = req.body || {};
-    const data: any = await slotFields(workspaceId, b, cur);
+    const { online, ...data }: any = await slotFields(workspaceId, b, cur);
+    const slotMoved = data.day !== cur.day || data.hour !== cur.hour || data.room !== cur.room;
     if (b.studentId !== undefined && b.studentId !== cur.studentId) {
       const { studentAssociateId, ...st } = await studentFor(workspaceId, b);
       Object.assign(data, st);
@@ -363,7 +421,10 @@ router.patch('/sessions/:id', adminOnly, async (req: AuthRequest, res: Response,
     if (b.number !== undefined) data.number = sessionNumber(b.number);
     Object.assign(data, slidesFields(b));
     if (b.notes !== undefined) data.notes = text(b.notes);
-    const up = await prisma.defenseSession.update({ where: { id: cur.id }, data, include: sessionInclude }).catch((e) => { throw conflict(e); });
+    const up = await prisma.$transaction(async (tx) => {
+      if (slotMoved) await lockSlot(tx, workspaceId, { day: data.day, hour: data.hour, room: data.room, online }, cur.id);
+      return tx.defenseSession.update({ where: { id: cur.id }, data, include: sessionInclude });
+    }).catch((e) => { throw conflict(e); });
     // Responsavel novo: entra na sessao (o anterior fica, se ja la estava).
     const responsibleNote = up.associateId !== cur.associateId ? await addResponsible(req, up.id, up.associate?.userId) : null;
     emit(req, up.day);
@@ -463,41 +524,83 @@ router.post('/sessions/:id/join', async (req: AuthRequest, res: Response, next) 
   } catch (e) { next(e); }
 });
 
+// Sair de uma sessao: so um administrador tira alguem (ou sai ele proprio). Quem entra fica.
 router.delete('/sessions/:id/join', async (req: AuthRequest, res: Response, next) => {
   try {
+    if (!isAdmin(req)) throw new AppError('Depois de entrares numa sessão não podes sair. Pede a um administrador que te tire.', 403);
     const ses = await prisma.defenseSession.findFirst({ where: { id: req.params.id, workspaceId: req.user!.workspaceId } });
     if (!ses) throw new AppError('Sessão não encontrada', 404);
-    let userId = req.user!.id;
-    if (req.query.userId && req.query.userId !== userId) {
-      if (!isAdmin(req)) throw new AppError('Só um administrador pode tirar outra pessoa de uma sessão', 403);
-      userId = String(req.query.userId);
-    }
-    if (ses.day < maputoNow().day && !isAdmin(req)) throw new AppError('Essa sessão já passou', 400);
-    // Quem esta na lista tem de ficar sempre com o minimo de sessoes nesse dia: para sair de uma,
-    // precisa de ter mais do que o minimo (ex.: minimo 2 -> so sai se tiver 3 ou mais).
-    // Um administrador a tirar outra pessoa nao fica preso a esta regra.
-    if (userId === req.user!.id) {
-      const s = await getSettings(req.user!.workspaceId);
-      const cfg = defenseCfg(s);
-      if (cfg.gateEnabled && participantsOf(s).includes(userId)) {
-        const daySessions = await prisma.defenseSession.findMany({
-          where: { workspaceId: req.user!.workspaceId, day: ses.day }, include: { participants: { select: { userId: true } } },
-        });
-        const mine = daySessions.filter((x) => x.participants.some((p) => p.userId === userId));
-        if (mine.some((x) => x.id === ses.id)) {
-          const me = personOf(cfg, userId);
-          const open = daySessions.filter((x) => mine.includes(x) || (me.canAt(x.hour) && (!s.defenseMaxPerSession || x.participants.length < s.defenseMaxPerSession)));
-          // Uma pessoa so pode estar numa sessao por hora: o minimo conta as horas diferentes, nao as sessoes.
-          const required = Math.min(me.min, new Set(open.map((x) => x.hour)).size);
-          if (mine.length - 1 < required) {
-            throw new AppError(`Tens de ficar com pelo menos ${required} ${required === 1 ? 'sessão' : 'sessões'} neste dia. Para sair desta, escolhe primeiro outra.`, 409);
-          }
-        }
-      }
-    }
+    const userId = req.query.userId ? String(req.query.userId) : req.user!.id;
     await prisma.defenseParticipant.deleteMany({ where: { sessionId: ses.id, userId } });
     emit(req, ses.day);
     res.json(dto(await prisma.defenseSession.findUniqueOrThrow({ where: { id: ses.id }, include: sessionInclude })));
+  } catch (e) { next(e); }
+});
+
+// Quem faz parte da sessao: participantes, o responsavel pelo estudante, quem a criou e os administradores.
+async function memberSession(req: AuthRequest, id: string) {
+  const ses = await prisma.defenseSession.findFirst({
+    where: { id, workspaceId: req.user!.workspaceId },
+    include: { participants: { select: { userId: true } }, associate: { select: { userId: true } } },
+  });
+  if (!ses) throw new AppError('Sessão não encontrada', 404);
+  const me = req.user!.id;
+  const member = isAdmin(req) || ses.participants.some((p) => p.userId === me) || ses.associate?.userId === me || ses.createdById === me;
+  return { ses, member };
+}
+
+// Sessao feita / nao feita (ou desmarcar com null). A partir do dia da sessao.
+router.put('/sessions/:id/status', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const { ses, member } = await memberSession(req, req.params.id);
+    if (!member) throw new AppError('Só quem faz parte da sessão (ou um administrador) marca se foi feita.', 403);
+    const status = req.body?.status ?? null;
+    if (status !== null && status !== 'done' && status !== 'not_done') throw new AppError('Estado inválido', 400);
+    if (status && ses.day > maputoNow().day) throw new AppError('Só se marca no dia da sessão ou depois.', 400);
+    const up = await prisma.defenseSession.update({
+      where: { id: ses.id }, include: sessionInclude,
+      data: status ? { status, statusById: req.user!.id, statusAt: new Date() } : { status: null, statusById: null, statusAt: null },
+    });
+    emit(req, up.day);
+    res.json(dto(up));
+  } catch (e) { next(e); }
+});
+
+// ---------- Comentarios da sessao (notas partilhadas, em tempo real) ----------
+const commentDto = (c: any) => ({ id: c.id, userId: c.userId, name: c.user?.name || '', text: c.text, createdAt: c.createdAt });
+
+router.get('/sessions/:id/comments', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const { ses, member } = await memberSession(req, req.params.id);
+    if (!member) return res.json({ canComment: false, comments: [] });
+    const list = await prisma.defenseComment.findMany({ where: { sessionId: ses.id }, include: { user: { select: { name: true } } }, orderBy: { createdAt: 'asc' }, take: 500 });
+    res.json({ canComment: true, comments: list.map(commentDto) });
+  } catch (e) { next(e); }
+});
+
+router.post('/sessions/:id/comments', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const { ses, member } = await memberSession(req, req.params.id);
+    if (!member) throw new AppError('Só quem faz parte da sessão pode comentar.', 403);
+    const body = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!body) throw new AppError('Escreve o comentário', 400);
+    if (body.length > 2000) throw new AppError('Comentário demasiado longo (máximo 2000 letras)', 400);
+    const c = await prisma.defenseComment.create({ data: { sessionId: ses.id, userId: req.user!.id, text: body }, include: { user: { select: { name: true } } } });
+    // So o aviso vai pelo socket; cada um busca os comentarios (com permissao).
+    req.app.get('io')?.to(`workspace:${req.user!.workspaceId}`).emit('defense:comment', { sessionId: ses.id, day: ses.day });
+    res.status(201).json(commentDto(c));
+  } catch (e) { next(e); }
+});
+
+router.delete('/sessions/:id/comments/:commentId', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const { ses } = await memberSession(req, req.params.id);
+    const c = await prisma.defenseComment.findFirst({ where: { id: req.params.commentId, sessionId: ses.id } });
+    if (!c) throw new AppError('Comentário não encontrado', 404);
+    if (c.userId !== req.user!.id && !isAdmin(req)) throw new AppError('Só quem escreveu (ou um administrador) apaga o comentário', 403);
+    await prisma.defenseComment.delete({ where: { id: c.id } });
+    req.app.get('io')?.to(`workspace:${req.user!.workspaceId}`).emit('defense:comment', { sessionId: ses.id, day: ses.day });
+    res.json({ ok: true });
   } catch (e) { next(e); }
 });
 

@@ -36,6 +36,8 @@ export type AutoTaskConfig = {
   announceTaskTitleTemplate: string;
   followupTitleTemplate: string;
   followupDays: number;
+  // Envio "quando pagar": quanto o valor pago do estudante tem de subir para o trabalho seguir (por defeito 4 500).
+  paymentStep: number;
 };
 
 export const DEFAULT_AUTO_TASK_CONFIG: AutoTaskConfig = {
@@ -67,6 +69,7 @@ export const DEFAULT_AUTO_TASK_CONFIG: AutoTaskConfig = {
   announceTaskTitleTemplate: 'Enviar {artigoAssunto} {assunto} d{artigo} {possessivo} {tipo}',
   followupTitleTemplate: 'Pedir feedback d{artigoAssunto} {assunto}',
   followupDays: 3,
+  paymentStep: 4500,
 };
 
 export function getEffectiveConfig(saved: any): AutoTaskConfig {
@@ -109,6 +112,8 @@ export function getEffectiveConfig(saved: any): AutoTaskConfig {
       ? saved.followupTitleTemplate : DEFAULT_AUTO_TASK_CONFIG.followupTitleTemplate,
     followupDays: Number.isFinite(saved.followupDays) && saved.followupDays > 0 && saved.followupDays < 90
       ? Math.trunc(saved.followupDays) : DEFAULT_AUTO_TASK_CONFIG.followupDays,
+    paymentStep: Number.isFinite(Number(saved.paymentStep)) && Number(saved.paymentStep) >= 1 && Number(saved.paymentStep) <= 10_000_000
+      ? Math.round(Number(saved.paymentStep) * 100) / 100 : DEFAULT_AUTO_TASK_CONFIG.paymentStep,
   };
 }
 

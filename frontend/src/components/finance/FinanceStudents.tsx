@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Banknote, History, Link2, Loader2, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Banknote, FileClock, History, Link2, Loader2, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import AutoTaskModal from '../AutoTaskModal';
 import { StudentHistoryModal } from './FinanceHistory';
 import api from '../../lib/api';
 import { Associate, Badge, dateLabel, defensePart, errMsg, Field, Modal, monthLabel, mzn, num, PACKAGE_TIERS, phaseLabel, studentShare, Td, Th, today, usePhases, WALLETS, inputSm } from './shared';
@@ -16,6 +17,8 @@ export type Student = {
   phases: Record<string, { status?: string; date?: string }>; notes: string | null; project: string | null; origin: string | null;
   totalValue: number; installments: number | null; paidAmount: number; installmentsPaid: number; nextDueDate: string | null;
   status: string; balance: number; associate: { id: string; code: string; name: string } | null; contactId: string | null;
+  // Trabalhos a espera do pagamento deste estudante (envio "quando pagar").
+  waitingDeliveries?: number;
   completedAt: string | null;
   packageTier: string | null; ledgerBalance: boolean; defenseAssociate: { id: string; code: string; name: string } | null;
   openingPaid: number; openingInstallments: number; ledgerSince: string | null;
@@ -493,6 +496,7 @@ export default function FinanceStudents({ mode, associates, rate, canEdit, onCha
   const closeConvert = useCallback(() => setConverting(false), []);
   const [history, setHistory] = useState<Student | null>(null);
   const phaseList = usePhases();
+  const [deliver, setDeliver] = useState<Student | null>(null);
   const closeLink = useCallback(() => setLinking(false), []);
 
   const load = useCallback(() => {
@@ -558,6 +562,12 @@ export default function FinanceStudents({ mode, associates, rate, canEdit, onCha
   const actions = (r: Student) => (
     <span className="flex gap-2">
       <button onClick={() => setHistory(r)} title="Histórico: revisões, questões, correcções, defesas" aria-label="Histórico"><History size={14} style={{ color: 'var(--primary)' }} /></button>
+      <button onClick={() => (r.contactId ? setDeliver(r) : toast.error(`Liga ${r.name} a um contacto (Editar) para poder enviar o trabalho.`))}
+        title={r.waitingDeliveries ? `${r.waitingDeliveries} trabalho(s) à espera do pagamento. Abrir para ver ou anexar outro.` : 'Anexar o trabalho que segue sozinho quando o estudante pagar'}
+        aria-label="Enviar trabalho quando pagar" className="relative">
+        <FileClock size={14} style={{ color: r.waitingDeliveries ? '#D97706' : 'var(--text-muted)' }} />
+        {!!r.waitingDeliveries && <span className="absolute -top-1.5 -right-1.5 text-[9px] font-bold rounded-full px-1" style={{ background: '#D97706', color: '#fff' }}>{r.waitingDeliveries}</span>}
+      </button>
       {canEdit && (
         <>
           <button onClick={() => setPay(r)} title="Registar pagamento" aria-label="Registar pagamento"><Banknote size={14} style={{ color: '#10B981' }} /></button>
@@ -632,6 +642,10 @@ export default function FinanceStudents({ mode, associates, rate, canEdit, onCha
       {linking && <LinkModal onClose={closeLink} onSaved={changed} />}
       {converting && <ConvertModal onClose={closeConvert} onSaved={changed} />}
       {history && <StudentHistoryModal student={history} onClose={() => setHistory(null)} />}
+      {deliver && deliver.contactId && (
+        <AutoTaskModal contactId={deliver.contactId} contactName={deliver.name} initialMode="deliver" initialWhen="payment"
+          onClose={() => setDeliver(null)} onSent={load} />
+      )}
       {pay && <PaymentModal student={pay} associates={associates} rate={rate} shares={shares} vatRate={vatRate} onClose={() => setPay(null)} onSaved={changed} />}
     </div>
   );

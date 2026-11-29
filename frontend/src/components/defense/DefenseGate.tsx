@@ -5,7 +5,7 @@ import api from '../../lib/api';
 import { getSocket } from '../../lib/socket';
 import { useAuthStore } from '../../store';
 import ChatPreviewModal from '../ChatPreviewModal';
-import { balanceBlock, DefenseConfig, DefensePending, DefenseSession, hourLabel, hoursFor, roomLabel, sessionTitle, shortDay, weekdayName } from './types';
+import { balanceBlock, blockAt, DefenseConfig, DefensePending, DefenseSession, hourLabel, hoursFor, roomLabel, sessionTitle, shortDay, weekdayName } from './types';
 import { SessionModal, StudentLite } from '../../pages/DefensePage';
 import { SLIDES_ACCEPT, uploadSlides } from './slides';
 
@@ -111,6 +111,7 @@ export default function DefenseGate() {
               {slides.length > 0 && <>Anexa os <b>slides</b> {slides.length === 1 ? 'do teu estudante' : 'dos teus estudantes'} com sessão {weekdayName(pending.day).toLowerCase()}. </>}
               {pending.mode === 'block' ? 'Só depois podes continuar a usar o CRM. ' : ''}
               Podes abrir o chat de cada estudante.
+              {choosing && <> Depois de confirmares, <b>não podes sair</b> das sessões: só um administrador te tira.</>}
             </p>
           </div>
         </div>
@@ -192,9 +193,9 @@ export default function DefenseGate() {
       {adding && (() => {
         // Primeira hora desse dia ainda com sala livre.
         const taken = new Set(pending.sessions.map((x) => `${x.hour}|${x.room}`));
-        const hours = hoursFor(pending.day, adding.cfg.schedule);
+        const hours = hoursFor(pending.day, adding.cfg.schedule).filter((h) => !blockAt(adding.cfg, pending.day, h));
         let slot = { day: pending.day, hour: hours[0] ?? 8, room: 1 };
-        outer: for (const h of hours) for (let r = 1; r <= adding.cfg.rooms; r++) if (!taken.has(`${h}|${r}`)) { slot = { day: pending.day, hour: h, room: r }; break outer; }
+        outer: for (const h of hours) for (let r = 1; r <= adding.cfg.rooms; r++) if (adding.cfg.onlineRooms?.includes(r) || !taken.has(`${h}|${r}`)) { slot = { day: pending.day, hour: h, room: r }; break outer; }
         return (
           <SessionModal cfg={adding.cfg} initial={slot} session={null} students={adding.students}
             onClose={() => setAdding(null)} onSaved={check} />

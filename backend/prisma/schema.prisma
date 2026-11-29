@@ -66,6 +66,7 @@ model User {
   aiSuggestionsDecided  AiSalesSuggestion[]  @relation("AiSuggestionDecidedBy")
   appointments          Appointment[]        @relation("appointmentAssignedTo")
   defenseParticipations DefenseParticipant[]
+  defenseComments       DefenseComment[]
 
   @@map("users")
 }
@@ -1876,6 +1877,10 @@ model DefenseSession {
   slidesUrl   String?
   slidesName  String?
   slidesAt    DateTime?
+  // Feita ou nao: "done" | "not_done" (null = por marcar), quem marcou e quando.
+  status      String?
+  statusById  String?
+  statusAt    DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -1883,10 +1888,27 @@ model DefenseSession {
   student      FinanceStudent?      @relation(fields: [studentId], references: [id], onDelete: SetNull)
   associate    FinanceAssociate?    @relation("DefenseSessionAssociate", fields: [associateId], references: [id], onDelete: SetNull)
   participants DefenseParticipant[]
+  comments     DefenseComment[]
 
-  @@unique([workspaceId, day, hour, room])
+  // Sem unico por sala e hora: a sala online aceita varias sessoes a mesma hora (as outras salas sao verificadas no codigo).
+  @@index([workspaceId, day, hour, room])
   @@index([workspaceId, day])
   @@map("defense_sessions")
+}
+
+// Comentarios / notas partilhadas de uma sessao (em tempo real entre quem faz parte dela).
+model DefenseComment {
+  id        String   @id @default(cuid())
+  sessionId String
+  userId    String
+  text      String
+  createdAt DateTime @default(now())
+
+  session DefenseSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("defense_comments")
 }
 
 model DefenseParticipant {
@@ -1912,7 +1934,13 @@ model ScheduledDelivery {
   contactName String?
   // Os mesmos dados do envio imediato (assunto, tipo, tarefa a fechar, anexo...).
   payload     Json
-  runAt       DateTime
+  // Hora do envio. Nos envios "quando pagar" fica vazia ate o pagamento chegar.
+  runAt       DateTime?
+  // "time" = a hora marcada; "payment" = quando o valor pago do estudante subir paymentStep (ou mais) desde baselinePaid.
+  trigger      String   @default("time")
+  studentId    String?
+  baselinePaid Float?
+  paymentStep  Float?
   // PENDING | RUNNING | SENT | FAILED | CANCELLED
   status      String    @default("PENDING")
   error       String?
@@ -1923,6 +1951,7 @@ model ScheduledDelivery {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([status, runAt])
+  @@index([status, trigger])
   @@index([workspaceId, contactId])
   @@map("scheduled_deliveries")
 }

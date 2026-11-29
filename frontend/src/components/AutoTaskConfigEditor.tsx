@@ -33,6 +33,7 @@ type Config = {
   announceTaskTitleTemplate: string;
   followupTitleTemplate: string;
   followupDays: number;
+  paymentStep?: number;
 };
 
 const ARTICLES = ['o', 'a', 'os', 'as'];
@@ -300,6 +301,18 @@ export default function AutoTaskConfigEditor() {
               value={config.followupDays}
               onChange={(e) => setConfig({ ...config, followupDays: parseInt(e.target.value, 10) || 3 })}
             />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>Envio "quando pagar": valor por defeito (MT)</label>
+            <input
+              type="number"
+              min={1}
+              className="input-base w-32 mt-1"
+              value={config.paymentStep ?? 4500}
+              onChange={(e) => setConfig({ ...config, paymentStep: Number(e.target.value) || 4500 })}
+            />
+            <p className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>Quanto o valor pago do estudante tem de subir para o trabalho seguir sozinho. Pode mudar-se em cada envio.</p>
           </div>
         </div>
 

@@ -6,10 +6,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Loader2, Send, CalendarClock, CheckCircle2, Paperclip, Clock, AlertTriangle } from 'lucide-react';
+import { X, Loader2, Send, CalendarClock, CheckCircle2, Paperclip, Clock, AlertTriangle, Banknote } from 'lucide-react';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
 import TaskConflictDialog, { ExistingTask as ConflictTask } from './TaskConflictDialog';
+import { useAuthStore } from '../store';
+import { isMetaWorkspace } from '../lib/useFinanceAccess';
 
 type Mode = 'announce' | 'deliver';
 
@@ -32,6 +34,7 @@ type Config = {
   announceTemplate: string;
   deliverTemplate: string;
   followupDays: number;
+  paymentStep?: number;
 };
 
 interface OpenTask {
@@ -47,9 +50,19 @@ interface Props {
   leadId?: string | null;
   onClose: () => void;
   onSent: () => void;
+  // Abrir ja em "Estou a entregar" com o envio "quando pagar" (ex.: a partir do painel do estudante).
+  initialMode?: Mode;
+  initialWhen?: When;
 }
 
-type Scheduled = { id: string; runAt: string; status: string; error: string | null; payload: { subject?: string; attachmentName?: string | null } };
+type When = 'now' | 'time' | 'payment';
+type Scheduled = {
+  id: string; runAt: string | null; status: string; error: string | null; trigger?: string; paymentStep?: number | null;
+  payload: { subject?: string; attachmentName?: string | null };
+  student?: { id: string; name: string; code: string; paidSince: number } | null;
+};
+type StudentLink = { id: string; code: string; name: string; paidAmount: number; totalValue: number; contactId?: string | null };
+const mzn = (n: number) => `${n.toLocaleString('pt-PT', { maximumFractionDigits: 2 })} MT`;
 
 // "AAAA-MM-DDTHH:MM" na hora deste computador (para o campo datetime-local).
 function localInput(d: Date) {
@@ -64,8 +77,8 @@ function todayPlusDays(days: number): string {
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export default function AutoTaskModal({ contactId, contactName, leadId, onClose, onSent }: Props) {
-  const [mode, setMode] = useState<Mode>('announce');
+export default function AutoTaskModal({ contactId, contactName, leadId, onClose, onSent, initialMode, initialWhen }: Props) {
+  const [mode, setMode] = useState<Mode>(initialMode || 'announce');
   // subjectChoice: valor do dropdown. Se for 'Outros' mostra input de texto.
   const [subjectChoice, setSubjectChoice] = useState<string>('');
   const [customSubject, setCustomSubject] = useState('');
@@ -83,7 +96,39 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Agendar a entrega: o servidor envia sozinho a hora marcada (nao precisa de computador ligado).
-  const [scheduleOn, setScheduleOn] = useState(false);
+  // Quando enviar: agora, numa data/hora, ou quando o estudante pagar (o valor pago sobe paymentStep).
+  const [when, setWhen] = useState<When>(initialWhen || 'now');
+  const scheduleOn = when === 'time';
+  const onPayment = mode === 'deliver' && when === 'payment';
+  const [paymentStep, setPaymentStep] = useState('');
+  // "Quando pagar" so existe no M.E.T.A. (Financas) e exige o contacto ligado a um estudante.
+  const { workspace } = useAuthStore();
+  const meta = isMetaWorkspace(workspace?.name);
+  const [linked, setLinked] = useState<StudentLink[] | null>(null);
+  const [studentId, setStudentId] = useState('');
+  const [allStudents, setAllStudents] = useState<StudentLink[] | null>(null);
+  const [studentQ, setStudentQ] = useState('');
+  const [linking, setLinking] = useState(false);
+  const loadLinked = () => {
+    setLinked(null);
+    api.get<StudentLink[]>('/finance/contact-students', { params: { contactId } })
+      .then(({ data }) => { setLinked(data); setStudentId((cur) => (data.some((x) => x.id === cur) ? cur : data[0]?.id || '')); })
+      .catch(() => setLinked([]));
+  };
+  useEffect(() => { if (onPayment && linked === null) loadLinked(); }, [onPayment]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!onPayment || !linked || linked.length || allStudents) return;
+    api.get<StudentLink[]>('/finance/students').then(({ data }) => setAllStudents(data)).catch(() => setAllStudents([]));
+  }, [onPayment, linked, allStudents]);
+  const linkStudent = async (st: StudentLink) => {
+    if (st.contactId && st.contactId !== contactId && !confirm(`${st.code} · ${st.name} já está ligado a outro contacto. Ligar a ${contactName} em vez disso?`)) return;
+    setLinking(true);
+    try {
+      await api.post(`/finance/students/${st.id}/link-contact`, { contactId });
+      toast.success(`${contactName} ligado ao estudante ${st.code} · ${st.name}`);
+      loadLinked();
+    } catch (e: any) { toast.error(e.response?.data?.message || 'Não foi possível ligar'); } finally { setLinking(false); }
+  };
   const [scheduleAt, setScheduleAt] = useState(() => {
     const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(18, 0, 0, 0); return localInput(d);
   });
@@ -107,6 +152,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
       setConfig(data.config);
       if (data.config?.workTypes?.[0]) setTypeKey(data.config.workTypes[0].key);
       if (data.config?.subjects?.[0]) setSubjectChoice(data.config.subjects[0].label);
+      setPaymentStep(String(data.config?.paymentStep || 4500));
     }).catch(() => toast.error('Erro a carregar configuração'));
   }, []);
 
@@ -173,7 +219,17 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
           body.attachmentUrl = attachment.url;
           body.attachmentName = attachment.name;
         }
-        if (scheduling) {
+        if (onPayment) {
+          if (!linked?.length || !studentId) { toast.error(`Liga ${contactName} a um estudante primeiro`); setSending(false); return; }
+          if (!attachment) { toast.error('Anexa o trabalho: é ele que segue quando o estudante pagar'); setSending(false); return; }
+          const step = Number(paymentStep.replace(/\s/g, '').replace(',', '.'));
+          if (!Number.isFinite(step) || step < 1) { toast.error('Escreve o valor do pagamento (ex.: 4500)'); setSending(false); return; }
+          body.onPayment = true;
+          body.paymentStep = step;
+          body.studentId = studentId;
+          await api.post('/auto-task/deliver', body);
+          toast.success(`Fica à espera do pagamento: quando ${contactName} pagar ${mzn(step)} ou mais, o CRM envia sozinho.`, { duration: 6000 });
+        } else if (scheduling) {
           const when = new Date(scheduleAt);
           if (isNaN(when.getTime()) || when.getTime() < Date.now() + 60_000) { toast.error('Escolhe uma data e hora no futuro'); setSending(false); return; }
           body.scheduleAt = when.toISOString();
@@ -227,9 +283,10 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                 body.attachmentUrl = attachment.url;
                 body.attachmentName = attachment.name;
               }
-              if (scheduling) body.scheduleAt = new Date(scheduleAt).toISOString();
+              if (onPayment) { body.onPayment = true; body.studentId = studentId; body.paymentStep = Number(paymentStep.replace(/\s/g, '').replace(',', '.')); }
+              else if (scheduling) body.scheduleAt = new Date(scheduleAt).toISOString();
               await api.post('/auto-task/deliver', body);
-              toast.success(scheduling ? `Envio agendado para ${fmtWhen(body.scheduleAt)}` : 'Mensagem enviada e tarefa existente actualizada como follow-up');
+              toast.success(onPayment ? 'Fica à espera do pagamento; a tarefa existente vira follow-up quando seguir' : scheduling ? `Envio agendado para ${fmtWhen(body.scheduleAt)}` : 'Mensagem enviada e tarefa existente actualizada como follow-up');
             }
             setConflict(null);
             onSent();
@@ -351,7 +408,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
 
           {mode === 'deliver' && (
             <div>
-              <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>Anexar ficheiro (opcional)</label>
+              <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>{onPayment ? 'Anexar o trabalho (obrigatório)' : 'Anexar ficheiro (opcional)'}</label>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -410,16 +467,72 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
           )}
 
           {mode === 'deliver' && (
-            <div className="rounded p-2" style={{ border: `1px solid ${scheduleOn ? 'var(--primary)' : 'var(--border)'}`, background: scheduleOn ? 'var(--primary-light)' : 'transparent' }}>
-              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer" style={{ color: 'var(--text-primary)' }}>
-                <input type="checkbox" checked={scheduleOn} onChange={(e) => setScheduleOn(e.target.checked)} />
-                <Clock size={13} /> Agendar o envio
-              </label>
+            <div className="rounded p-2" style={{ border: `1px solid ${when !== 'now' ? 'var(--primary)' : 'var(--border)'}`, background: when !== 'now' ? 'var(--primary-light)' : 'transparent' }}>
+              <p className="text-xs font-medium mb-1.5" style={{ color: 'var(--text-primary)' }}>Quando enviar</p>
+              <div className={`grid ${meta ? 'grid-cols-3' : 'grid-cols-2'} gap-1`}>
+                {([['now', 'Agora', Send], ['time', 'Numa data', Clock], ['payment', 'Quando pagar', Banknote]] as const).filter(([k]) => k !== 'payment' || meta).map(([k, label, Icon]) => (
+                  <button key={k} onClick={() => setWhen(k)} className="px-2 py-1.5 rounded text-xs font-medium flex items-center justify-center gap-1"
+                    style={{ background: when === k ? 'var(--primary)' : 'var(--surface-2)', color: when === k ? '#fff' : 'var(--text-secondary)' }}>
+                    <Icon size={12} /> {label}
+                  </button>
+                ))}
+              </div>
               {scheduleOn && (
                 <div className="mt-2">
                   <input type="datetime-local" className="input-base w-full" value={scheduleAt} min={localInput(new Date())} onChange={(e) => setScheduleAt(e.target.value)} />
                   <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
                     A essa hora o CRM envia o ficheiro e a mensagem, fecha a tarefa e cria o follow-up, mesmo com o computador desligado. Recebes uma notificação quando for enviado.
+                  </p>
+                </div>
+              )}
+              {onPayment && (
+                <div className="mt-2 rounded p-2 text-xs" style={{ background: 'var(--surface)', border: `1px solid ${linked?.length ? '#059669' : '#D97706'}` }}>
+                  {linked === null ? (
+                    <span className="flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}><Loader2 size={12} className="animate-spin" /> A verificar o estudante ligado a {contactName}...</span>
+                  ) : linked.length ? (
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5" style={{ color: '#065F46' }}><CheckCircle2 size={13} /> Ligado ao estudante:</div>
+                      {linked.length === 1 ? (
+                        <div><b>{linked[0].code} · {linked[0].name}</b> <span style={{ color: 'var(--text-muted)' }}>· pago {mzn(linked[0].paidAmount)} de {mzn(linked[0].totalValue)}</span></div>
+                      ) : (
+                        <select className="input-base w-full" value={studentId} onChange={(e) => setStudentId(e.target.value)}>
+                          {linked.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name} (pago {mzn(x.paidAmount)})</option>)}
+                        </select>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div className="flex items-start gap-1.5" style={{ color: '#92400E' }}>
+                        <AlertTriangle size={13} style={{ marginTop: 1, flexShrink: 0 }} />
+                        <span><b>{contactName}</b> não está ligado a nenhum estudante. Para enviar quando pagar, liga-o agora ao estudante (fica gravado na ficha dele).</span>
+                      </div>
+                      <input className="input-base w-full" placeholder="Procurar estudante por nome ou ID" value={studentQ} onChange={(e) => setStudentQ(e.target.value)} />
+                      <div className="rounded" style={{ border: '1px solid var(--border)', maxHeight: 150, overflowY: 'auto' }}>
+                        {allStudents === null ? <p className="p-2" style={{ color: 'var(--text-muted)' }}>A carregar estudantes...</p> : (() => {
+                          const term = studentQ.trim().toLowerCase();
+                          const hint = contactName.trim().toLowerCase().split(/\s+/)[0] || '';
+                          const list = allStudents.filter((x) => (term ? `${x.code} ${x.name}`.toLowerCase().includes(term) : !!hint && x.name.toLowerCase().includes(hint))).slice(0, 40);
+                          if (!list.length) return <p className="p-2" style={{ color: 'var(--text-muted)' }}>{term ? 'Nenhum estudante encontrado.' : 'Escreve o nome ou o ID do estudante.'}</p>;
+                          return list.map((x) => (
+                            <button key={x.id} disabled={linking} className="w-full text-left px-2 py-1.5 hover:bg-slate-100 flex items-center gap-2" onClick={() => linkStudent(x)}>
+                              <span className="flex-1">{x.code} · {x.name}{x.contactId ? <span style={{ color: 'var(--text-muted)' }}> (ligado a outro contacto)</span> : null}</span>
+                              <span style={{ color: 'var(--primary)' }}>Ligar</span>
+                            </button>
+                          ));
+                        })()}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+              {onPayment && (
+                <div className="mt-2 space-y-1">
+                  <label className="text-[11px] flex items-center gap-2 flex-wrap" style={{ color: 'var(--text-secondary)' }}>
+                    Envia quando o estudante pagar pelo menos
+                    <input className="input-base" style={{ width: 110, padding: '3px 8px' }} inputMode="decimal" value={paymentStep} onChange={(e) => setPaymentStep(e.target.value)} /> MT
+                  </label>
+                  <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    O CRM guarda quanto {contactName} já pagou (Finanças › parcelas). Quando o valor pago subir este valor ou mais, envia sozinho o trabalho e a mensagem, fecha a tarefa e cria o follow-up, mesmo que estejas indisponível. O contacto tem de estar ligado ao estudante nas Finanças.
                   </p>
                 </div>
               )}
@@ -433,7 +546,12 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                 <div key={x.id} className="flex items-start gap-2 text-xs">
                   {x.status === 'FAILED' ? <AlertTriangle size={12} style={{ color: '#DC2626', marginTop: 2 }} /> : <Clock size={12} style={{ color: 'var(--primary)', marginTop: 2 }} />}
                   <div className="flex-1 min-w-0">
-                    <div style={{ color: 'var(--text-primary)' }}><b>{fmtWhen(x.runAt)}</b> · {x.payload?.subject || 'Entrega'}{x.payload?.attachmentName ? ` · ${x.payload.attachmentName}` : ''}</div>
+                    <div style={{ color: 'var(--text-primary)' }}>
+                      <b>{x.trigger === 'payment' && (!x.runAt || x.status === 'PENDING') ? `Quando pagar ${mzn(x.paymentStep || 0)}` : x.runAt ? fmtWhen(x.runAt) : '—'}</b> · {x.payload?.subject || 'Entrega'}{x.payload?.attachmentName ? ` · ${x.payload.attachmentName}` : ''}
+                    </div>
+                    {x.trigger === 'payment' && x.status === 'PENDING' && x.student && (
+                      <div style={{ color: 'var(--text-muted)' }}>{x.student.code} · pago desde que se agendou: {mzn(x.student.paidSince)} de {mzn(x.paymentStep || 0)}</div>
+                    )}
                     {x.status === 'FAILED' && <div style={{ color: '#DC2626' }}>Falhou: {x.error}</div>}
                     {x.status === 'RUNNING' && <div style={{ color: 'var(--text-muted)' }}>A enviar...</div>}
                   </div>
@@ -466,9 +584,10 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
           <button onClick={onClose} className="btn flex-1" style={{ background: 'var(--surface-3)', color: 'var(--text-primary)' }}>
             Cancelar
           </button>
-          <button onClick={send} disabled={sending} className="btn btn-primary flex-1 flex items-center justify-center gap-1.5">
-            {sending ? <Loader2 size={14} className="animate-spin" /> : scheduling ? <Clock size={14} /> : <Send size={14} />}
-            {sending ? 'A enviar...' : scheduling ? 'Agendar envio' : 'Enviar e criar tarefa'}
+          <button onClick={send} disabled={sending || (onPayment && !linked?.length)} className="btn btn-primary flex-1 flex items-center justify-center gap-1.5"
+            title={onPayment && !linked?.length ? 'Liga primeiro o contacto a um estudante' : undefined}>
+            {sending ? <Loader2 size={14} className="animate-spin" /> : onPayment ? <Banknote size={14} /> : scheduling ? <Clock size={14} /> : <Send size={14} />}
+            {sending ? 'A enviar...' : onPayment ? 'Enviar quando pagar' : scheduling ? 'Agendar envio' : 'Enviar e criar tarefa'}
           </button>
         </div>
       </div>

@@ -480,10 +480,11 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
 // POST /api/auto-task/deliver
 // Body: { contactId, subject, typeKey?, customTypeLabel?, taskToCompleteId?, leadId?, attachmentUrl?, attachmentName?, scheduleAt? }
 // Com scheduleAt (data/hora ISO) nao envia agora: fica agendado e o servidor envia a essa hora.
+// Com onPayment: fica a espera que o estudante ligado ao contacto pague (o valor pago sobe paymentStep ou mais).
 router.post('/deliver', async (req: AuthRequest, res: Response, next) => {
   try {
     const b = req.body || {};
-    if (b.scheduleAt) {
+    if (b.onPayment || b.scheduleAt) {
       const sched: any = await scheduleDeliver(req, b);
       if (sched.conflict) return res.status(409).json(sched.conflict);
       return res.status(201).json({ scheduled: sched });
@@ -499,10 +500,14 @@ const MAX_SCHEDULE_DAYS = 60;
 
 async function scheduleDeliver(req: AuthRequest, b: any) {
   const workspaceId = req.user!.workspaceId;
-  const runAt = new Date(String(b.scheduleAt));
-  if (isNaN(runAt.getTime())) throw new AppError('Data/hora do envio inválida', 400);
-  if (runAt.getTime() < Date.now() + 60_000) throw new AppError('Escolhe uma hora no futuro (pelo menos daqui a 1 minuto)', 400);
-  if (runAt.getTime() > Date.now() + MAX_SCHEDULE_DAYS * 86400_000) throw new AppError(`Só se pode agendar até ${MAX_SCHEDULE_DAYS} dias`, 400);
+  const onPayment = !!b.onPayment;
+  let runAt: Date | null = null;
+  if (!onPayment) {
+    runAt = new Date(String(b.scheduleAt));
+    if (isNaN(runAt.getTime())) throw new AppError('Data/hora do envio inválida', 400);
+    if (runAt.getTime() < Date.now() + 60_000) throw new AppError('Escolhe uma hora no futuro (pelo menos daqui a 1 minuto)', 400);
+    if (runAt.getTime() > Date.now() + MAX_SCHEDULE_DAYS * 86400_000) throw new AppError(`Só se pode agendar até ${MAX_SCHEDULE_DAYS} dias`, 400);
+  }
   if (!b.contactId) throw new AppError('contactId obrigatório', 400);
   if (!b.subject || typeof b.subject !== 'string' || !b.subject.trim()) throw new AppError('Assunto obrigatório', 400);
   if (b.attachmentUrl && !/^\/uploads\/[^/]+$/.test(String(b.attachmentUrl))) throw new AppError('Anexo inválido', 400);
@@ -525,9 +530,45 @@ async function scheduleDeliver(req: AuthRequest, b: any) {
     taskToCompleteId: b.taskToCompleteId || null, leadId: b.leadId || null, updateTaskId: b.updateTaskId || null,
     attachmentUrl: b.attachmentUrl || null, attachmentName: b.attachmentName || null,
   };
+  let pay: any = {};
+  if (onPayment) {
+    if (!b.attachmentUrl) throw new AppError('Anexa o trabalho: é ele que segue quando o estudante pagar.', 400);
+    // O estudante (Financas) ligado a este contacto: o pedido pode escolher qual, se houver mais de um.
+    const students = await prisma.financeStudent.findMany({
+      where: { workspaceId, contactId: contact.id, ...(b.studentId ? { id: String(b.studentId) } : {}) },
+      select: { id: true, name: true, paidAmount: true }, orderBy: { updatedAt: 'desc' },
+    });
+    if (!students.length) throw new AppError('Este contacto não está ligado a nenhum estudante nas Finanças. Liga-o na ficha do estudante (ou na agenda da preparação) e volta a tentar.', 400);
+    const step = b.paymentStep !== undefined && b.paymentStep !== null && b.paymentStep !== '' ? Number(b.paymentStep) : (await getConfig(workspaceId)).paymentStep;
+    if (!Number.isFinite(step) || step < 1 || step > 10_000_000) throw new AppError('Valor do pagamento inválido', 400);
+    pay = { trigger: 'payment', studentId: students[0].id, baselinePaid: students[0].paidAmount, paymentStep: Math.round(step * 100) / 100 };
+  }
   return prisma.scheduledDelivery.create({
-    data: { workspaceId, createdById: req.user!.id, contactId: contact.id, contactName: [contact.firstName, contact.lastName].filter(Boolean).join(' '), payload, runAt },
+    data: { workspaceId, createdById: req.user!.id, contactId: contact.id, contactName: [contact.firstName, contact.lastName].filter(Boolean).join(' '), payload, runAt, ...pay },
   });
+}
+
+// Envios "quando pagar": se o valor pago do estudante ja subiu o necessario, passam a "ja" (o ciclo de envio trata deles).
+// Corre a cada minuto e logo a seguir a mudancas nas Financas.
+export async function releasePaidDeliveries(workspaceId?: string) {
+  const waiting = await prisma.scheduledDelivery.findMany({
+    where: { status: 'PENDING', trigger: 'payment', runAt: null, ...(workspaceId ? { workspaceId } : {}) },
+    select: { id: true, studentId: true, baselinePaid: true, paymentStep: true },
+  });
+  if (!waiting.length) return 0;
+  const ids = [...new Set(waiting.map((w) => w.studentId).filter(Boolean) as string[])];
+  const students = await prisma.financeStudent.findMany({ where: { id: { in: ids } }, select: { id: true, paidAmount: true } });
+  const paid = new Map(students.map((s) => [s.id, s.paidAmount]));
+  let n = 0;
+  for (const w of waiting) {
+    const now = w.studentId ? paid.get(w.studentId) : undefined;
+    if (now === undefined) continue;
+    if (now - (w.baselinePaid || 0) >= (w.paymentStep || 0) - 0.005) {
+      const r = await prisma.scheduledDelivery.updateMany({ where: { id: w.id, status: 'PENDING', runAt: null }, data: { runAt: new Date() } });
+      n += r.count;
+    }
+  }
+  return n;
 }
 
 // GET /api/auto-task/scheduled?contactId=X -> agendados deste contacto (por enviar e falhados recentes)
@@ -536,7 +577,15 @@ router.get('/scheduled', async (req: AuthRequest, res: Response, next) => {
     const where: any = { workspaceId: req.user!.workspaceId };
     if (req.query.contactId) where.contactId = String(req.query.contactId);
     where.OR = [{ status: { in: ['PENDING', 'RUNNING'] } }, { status: 'FAILED', updatedAt: { gte: new Date(Date.now() - 7 * 86400_000) } }];
-    res.json(await prisma.scheduledDelivery.findMany({ where, orderBy: { runAt: 'asc' }, take: 50 }));
+    const list = await prisma.scheduledDelivery.findMany({ where, orderBy: [{ runAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }], take: 50 });
+    // Envios "quando pagar": quanto ja foi pago desde que se agendou.
+    const ids = [...new Set(list.map((x) => x.studentId).filter(Boolean) as string[])];
+    const students = ids.length ? await prisma.financeStudent.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, code: true, paidAmount: true } }) : [];
+    const byId = new Map(students.map((s) => [s.id, s]));
+    res.json(list.map((x) => {
+      const st = x.studentId ? byId.get(x.studentId) : undefined;
+      return { ...x, student: st ? { id: st.id, name: st.name, code: st.code, paidSince: Math.max(0, Math.round((st.paidAmount - (x.baselinePaid || 0)) * 100) / 100) } : null };
+    }));
   } catch (e) { next(e); }
 });
 
@@ -565,6 +614,7 @@ export async function runScheduledDeliveries() {
     where: { status: 'RUNNING', updatedAt: { lt: new Date(Date.now() - 10 * 60_000) } },
     data: { status: 'FAILED', error: 'O envio foi interrompido (o servidor reiniciou). Confirma na conversa se chegou e, se não, envia de novo.' },
   });
+  await releasePaidDeliveries();
   const due = await prisma.scheduledDelivery.findMany({ where: { status: 'PENDING', runAt: { lte: new Date() } }, orderBy: { runAt: 'asc' }, take: 20 });
   for (const d of due) {
     const claimed = await prisma.scheduledDelivery.updateMany({ where: { id: d.id, status: 'PENDING' }, data: { status: 'RUNNING' } });
@@ -579,11 +629,13 @@ export async function runScheduledDeliveries() {
       const r = await performDeliver(d.workspaceId, d.createdById, p, (global as any).io);
       if (r.conflict) throw new Error(r.conflict.message);
       await prisma.scheduledDelivery.update({ where: { id: d.id }, data: { status: 'SENT', sentAt: new Date(), error: null } });
-      await notifyUser(d.createdById, `Entrega enviada a ${who}`, `O envio agendado de "${p.subject}" foi enviado.`, d.contactId);
+      await notifyUser(d.createdById, `Entrega enviada a ${who}`, d.trigger === 'payment'
+        ? `${who} pagou: "${p.subject}" foi enviado sozinho.` : `O envio agendado de "${p.subject}" foi enviado.`, d.contactId);
     } catch (e: any) {
       const msg = String(e?.message || e || 'erro').slice(0, 500);
       await prisma.scheduledDelivery.update({ where: { id: d.id }, data: { status: 'FAILED', error: msg } });
-      await notifyUser(d.createdById, `Falhou o envio agendado a ${who}`, `"${p.subject}": ${msg}`, d.contactId);
+      await notifyUser(d.createdById, `Falhou o envio agendado a ${who}`, d.trigger === 'payment'
+        ? `${who} pagou, mas "${p.subject}" não seguiu: ${msg} Envia o trabalho pelo chat.` : `"${p.subject}": ${msg}`, d.contactId);
     }
   }
 }

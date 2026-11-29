@@ -4,7 +4,11 @@ export type DefenseSession = {
   participants: { userId: string; name: string }[];
   associateId: string | null; associate: { id: string; name: string; userId: string | null } | null;
   slidesUrl: string | null; slidesName: string | null; slidesAt: string | null;
+  // Feita / nao feita (null = por marcar).
+  status: 'done' | 'not_done' | null; statusById: string | null; statusAt: string | null;
+  commentCount: number;
 };
+export type DefenseComment = { id: string; userId: string; name: string; text: string; createdAt: string };
 export type DefensePending = {
   required: number; day: string; sessions: DefenseSession[]; mine: string[]; maxPerSession: number; mode: 'block' | 'remind'; gateTime: string; roomNames: string[];
   // Sessoes de amanha em que esta pessoa e a responsavel pelo estudante e ainda faltam os slides.
@@ -22,7 +26,17 @@ export type DefenseConfig = {
   gateRules: { daysBefore: number; time: string | null }[];
   // Por colaborador: minimo proprio (null = o geral) e horario em que pode participar (null = todo o dia).
   people: Record<string, PersonRule>;
+  // Salas online: aceitam varias sessoes a mesma hora.
+  onlineRooms: number[];
+  // Horarios trancados (dias da semana 0 = domingo; horas de/ate): nao se marcam sessoes.
+  blocks: TimeBlock[];
 };
+export type TimeBlock = { days: number[]; from: number; to: number; label: string };
+export const isOnlineRoom = (cfg: { onlineRooms?: number[] }, room: number) => !!cfg.onlineRooms?.includes(room);
+export function blockAt(cfg: { blocks?: TimeBlock[] }, day: string, hour: number): TimeBlock | undefined {
+  const d = new Date(`${day}T00:00:00.000Z`).getUTCDay();
+  return (cfg.blocks || []).find((b) => b.days.includes(d) && hour >= b.from && hour < b.to);
+}
 export type PersonRule = { minChoices: number | null; from: number | null; to: number | null };
 export const canAtHour = (r: { from: number | null; to: number | null } | undefined, hour: number) =>
   !r || ((r.from === null || hour >= r.from) && (r.to === null || hour < r.to));

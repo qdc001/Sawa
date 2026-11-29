@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { CalendarClock, ChevronLeft, ChevronRight, FileText, Loader2, LogIn, LogOut, MessageSquare, Paperclip, Plus, Settings, Trash2, X } from 'lucide-react';
+import { CalendarClock, Check, ChevronLeft, ChevronRight, FileText, Globe, Loader2, Lock, LogIn, LogOut, MessageSquare, Paperclip, Plus, Settings, Trash2, X } from 'lucide-react';
 import api from '../lib/api';
 import { useAuthStore } from '../store';
 import { getSocket } from '../lib/socket';
 import { isMetaWorkspace } from '../lib/useFinanceAccess';
 import ChatPreviewModal from '../components/ChatPreviewModal';
 import { addDays, errMsg, Field, maputoToday, Modal, mondayOf } from '../components/finance/shared';
-import { balanceBlock, canAtHour, DaySchedule, DefenseConfig, DefenseSession, PersonRule, hourLabel, hoursFor, roomLabel, sessionTitle, shortDay, weekdayName, WEEKDAYS } from '../components/defense/types';
+import { balanceBlock, blockAt, DaySchedule, DefenseConfig, DefenseSession, isOnlineRoom, PersonRule, TimeBlock, hourLabel, hoursFor, roomLabel, sessionTitle, shortDay, weekdayName, WEEKDAYS } from '../components/defense/types';
+import SessionDetail from '../components/defense/SessionDetail';
 import { openSlides, SLIDES_ACCEPT, uploadSlides } from '../components/defense/slides';
 
 export type StudentLite = { id: string; code: string; name: string; project: string | null; whatsapp: string | null; contactId: string | null; associate?: { id: string } | null };
@@ -141,17 +142,20 @@ export function SessionModal({ cfg, initial, session, students, onClose, onSaved
           <Field label="Dia"><input className="input-base" type="date" value={f.day} onChange={(e) => set('day', e.target.value)} /></Field>
           <Field label="Hora">
             <select className="input-base" value={f.hour} onChange={(e) => set('hour', Number(e.target.value))}>
-              {[...new Set([...hoursFor(f.day, cfg.schedule), ...(session && session.day === f.day ? [session.hour] : [])])].sort((a, b) => a - b)
+              {[...new Set([...hoursFor(f.day, cfg.schedule).filter((h) => !blockAt(cfg, f.day, h)), ...(session && session.day === f.day ? [session.hour] : [])])].sort((a, b) => a - b)
                 .map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
               {!hoursFor(f.day, cfg.schedule).length && <option value="">Sem sessões neste dia</option>}
             </select>
           </Field>
           <Field label="Sala">
             <select className="input-base" value={f.room} onChange={(e) => set('room', Number(e.target.value))}>
-              {Array.from({ length: cfg.rooms }, (_, i) => i + 1).map((r) => <option key={r} value={r}>{roomLabel(cfg, r)}</option>)}
+              {Array.from({ length: cfg.rooms }, (_, i) => i + 1).map((r) => <option key={r} value={r}>{roomLabel(cfg, r)}{isOnlineRoom(cfg, r) ? ' (online)' : ''}</option>)}
             </select>
           </Field>
         </div>
+        {blockAt(cfg, f.day, f.hour) && !(session && session.day === f.day && session.hour === f.hour) && (
+          <p className="text-xs" style={{ color: '#DC2626' }}>Esta hora está trancada{blockAt(cfg, f.day, f.hour)!.label ? ` (${blockAt(cfg, f.day, f.hour)!.label})` : ''}. Escolhe outra hora.</p>
+        )}
         <Field label="Estudante">
           {chosen ? (
             <div className="flex items-center gap-2 text-sm p-2 rounded" style={{ background: 'var(--surface-2)' }}>
@@ -251,6 +255,9 @@ function SettingsBox({ cfg, onSaved }: { cfg: DefenseConfig; onSaved: () => void
   const [fillMin, setFillMin] = useState(cfg.fillMin);
   const [rules, setRules] = useState(cfg.gateRules);
   const [people, setPeople] = useState<Record<string, PersonRule>>(cfg.people || {});
+  const [online, setOnline] = useState<Set<number>>(new Set(cfg.onlineRooms || []));
+  const [blocks, setBlocks] = useState<TimeBlock[]>(cfg.blocks || []);
+  const setBlock = (i: number, patch: Partial<TimeBlock>) => setBlocks((l) => l.map((b, j) => (j === i ? { ...b, ...patch } : b)));
   const setPerson = (id: string, k: keyof PersonRule, v: string) => setPeople((p) => ({
     ...p, [id]: { ...(p[id] || { minChoices: null, from: null, to: null }), [k]: v === '' ? null : Number(v) },
   }));
@@ -262,12 +269,15 @@ function SettingsBox({ cfg, onSaved }: { cfg: DefenseConfig; onSaved: () => void
   const save = async () => {
     const badPerson = cfg.users.find((u) => parts.has(u.id) && people[u.id]?.from != null && people[u.id]?.to != null && people[u.id].to! <= people[u.id].from!);
     if (badPerson) { toast.error(`${badPerson.name}: o fim do horário tem de ser depois do início`); return; }
+    const badBlock = blocks.findIndex((b) => !b.days.length || b.to <= b.from);
+    if (badBlock >= 0) { toast.error(`Horário trancado ${badBlock + 1}: escolhe os dias e um fim depois do início`); return; }
     const bad = schedule.findIndex((d) => d.on && d.end <= d.start);
     if (bad >= 0) { toast.error(`${WEEKDAYS[bad]}: a hora de fim tem de ser depois da de início`); return; }
     setBusy(true);
     try {
       const { data } = await api.put<{ outside: number }>('/defense/config', {
         rooms, maxPerSession: max, participants: [...parts], schedule, gateEnabled, gateTime, minChoices, gateMode, roomNames: roomNames.slice(0, rooms), fillMin, people,
+        onlineRooms: [...online].filter((r) => r <= rooms), blocks,
         // Hora igual a do aviso fica "null" (segue a hora do aviso se esta mudar).
         gateRules: rules.map((r) => ({ daysBefore: r.daysBefore, time: r.time && r.time !== gateTime ? r.time : null })),
       });
@@ -337,8 +347,49 @@ function SettingsBox({ cfg, onSaved }: { cfg: DefenseConfig; onSaved: () => void
           {Array.from({ length: rooms }, (_, i) => (
             <Field key={i} label={`Nome da sala ${i + 1}`}>
               <input className="input-base" maxLength={40} placeholder={`Sala ${i + 1}`} value={roomNames[i]} onChange={(e) => setRoomNames((r) => r.map((x, j) => (j === i ? e.target.value : x)))} />
+              <label className="flex items-center gap-1.5 text-xs mt-1 cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                <input type="checkbox" checked={online.has(i + 1)} onChange={(e) => setOnline((o) => { const n = new Set(o); if (e.target.checked) n.add(i + 1); else n.delete(i + 1); return n; })} />
+                Online (várias sessões à mesma hora)
+              </label>
             </Field>
           ))}
+        </div>
+        <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>Para ter uma sala online, aumente o número de salas e marque essa sala como online.</p>
+      </div>
+
+      <div>
+        {section('Horários trancados', 'Nestes dias e horas não se marca nenhuma sessão (ex.: almoço de segunda a sexta das 12h às 13h; sessão média à quinta).')}
+        <div className="space-y-2">
+          {blocks.length === 0 && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Nenhum horário trancado.</p>}
+          {blocks.map((b, i) => (
+            <div key={i} className="rounded p-2 space-y-1.5" style={{ border: '1px solid var(--border)' }}>
+              <div className="flex items-center gap-2 flex-wrap text-sm">
+                <Lock size={13} />
+                <input className="input-base" style={{ width: 180, padding: '4px 8px' }} maxLength={40} placeholder="Nome (ex.: Almoço)" value={b.label} onChange={(e) => setBlock(i, { label: e.target.value })} />
+                <span style={{ color: 'var(--text-muted)' }}>das</span>
+                <select className="input-base" style={{ width: 'auto', padding: '4px 8px' }} value={b.from} onChange={(e) => setBlock(i, { from: Number(e.target.value) })}>
+                  {HOURS_24.slice(0, 24).map((h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+                </select>
+                <span style={{ color: 'var(--text-muted)' }}>às</span>
+                <select className="input-base" style={{ width: 'auto', padding: '4px 8px' }} value={b.to} onChange={(e) => setBlock(i, { to: Number(e.target.value) })}>
+                  {HOURS_24.slice(1).map((h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+                </select>
+                <button className="ml-auto" onClick={() => setBlocks((l) => l.filter((_, j) => j !== i))} aria-label="Tirar este horário trancado" style={{ color: '#EF4444' }}><Trash2 size={14} /></button>
+              </div>
+              <div className="flex items-center gap-3 flex-wrap text-xs">
+                {WEEK_ORDER.map((d) => (
+                  <label key={d} className="flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" checked={b.days.includes(d)} onChange={(e) => setBlock(i, { days: e.target.checked ? [...b.days, d] : b.days.filter((x) => x !== d) })} /> {WEEKDAYS[d]}
+                  </label>
+                ))}
+                <button className="underline" style={{ color: 'var(--primary)' }} onClick={() => setBlock(i, { days: [1, 2, 3, 4, 5] })}>Segunda a sexta</button>
+                {b.to <= b.from && <span style={{ color: '#DC2626' }}>o fim tem de ser depois do início</span>}
+              </div>
+            </div>
+          ))}
+          <button className="btn btn-outline" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => setBlocks((l) => [...l, { days: [1, 2, 3, 4, 5], from: 12, to: 13, label: '' }])}>
+            <Plus size={13} /> Trancar um horário
+          </button>
         </div>
       </div>
 
@@ -442,6 +493,7 @@ export default function DefensePage() {
   const [students, setStudents] = useState<StudentLite[]>([]);
   const [editing, setEditing] = useState<{ initial: { day: string; hour: number; room: number }; session: DefenseSession | null } | null>(null);
   const [chat, setChat] = useState<DefenseSession | null>(null);
+  const [detail, setDetail] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -456,8 +508,10 @@ export default function DefensePage() {
     const socket = getSocket();
     const onChange = () => loadWeek();
     socket?.on('defense:changed', onChange);
+    // Comentario novo: atualiza o contador na agenda.
+    socket?.on('defense:comment', onChange);
     const t = setInterval(() => { if (document.visibilityState === 'visible') loadWeek(); }, 30000);
-    return () => { socket?.off('defense:changed', onChange); clearInterval(t); };
+    return () => { socket?.off('defense:changed', onChange); socket?.off('defense:comment', onChange); clearInterval(t); };
   }, [loadWeek]);
   // Estudantes para marcar sessoes (o associado ve os seus).
   useEffect(() => {
@@ -484,7 +538,12 @@ export default function DefensePage() {
     for (const x of sessions || []) set.add(x.hour);
     return [...set].sort((a, b) => a - b);
   }, [cfg, days, sessions]);
-  const bySlot = useMemo(() => new Map((sessions || []).map((s) => [`${s.day}|${s.hour}|${s.room}`, s])), [sessions]);
+  // Sessoes por dia, hora e sala (a sala online pode ter varias).
+  const bySlot = useMemo(() => {
+    const m = new Map<string, DefenseSession[]>();
+    for (const s of sessions || []) { const k = `${s.day}|${s.hour}|${s.room}`; m.set(k, [...(m.get(k) || []), s]); }
+    return m;
+  }, [sessions]);
   // Para ver se a distribuicao e equitativa: quantas sessoes cada pessoa escolheu nesta semana.
   const fairness = useMemo(() => {
     if (!cfg || !sessions) return [];
@@ -493,26 +552,12 @@ export default function DefensePage() {
     return cfg.users.filter((u) => cfg.participants.includes(u.id) || count.has(u.id)).map((u) => ({ name: u.name, n: count.get(u.id) || 0 })).sort((a, b) => b.n - a.n);
   }, [cfg, sessions]);
 
-  // Igual ao servidor: quem esta na lista so pode sair de uma sessao se ficar com o minimo nesse dia.
-  const lockedDays = useMemo(() => {
-    const locked = new Set<string>();
-    if (!cfg?.gateEnabled || !cfg.isParticipant || !sessions) return locked;
-    const byDay = new Map<string, DefenseSession[]>();
-    for (const x of sessions) byDay.set(x.day, [...(byDay.get(x.day) || []), x]);
-    for (const [day, list] of byDay) {
-      const mine = list.filter((x) => x.participants.some((p) => p.userId === user?.id));
-      if (!mine.length) continue;
-      const me = user?.id ? cfg.people[user.id] : undefined;
-      const open = list.filter((x) => mine.includes(x) || (canAtHour(me, x.hour) && (!cfg.maxPerSession || x.participants.length < cfg.maxPerSession)));
-      if (mine.length - 1 < Math.min(me?.minChoices ?? cfg.minChoices, new Set(open.map((x) => x.hour)).size)) locked.add(day);
-    }
-    return locked;
-  }, [cfg, sessions, user?.id]);
-
   if (!isMetaWorkspace(workspace?.name)) return <Navigate to="/" replace />;
 
   const canJoin = !!cfg && (cfg.canManage || cfg.isParticipant);
   const toggleJoin = async (s: DefenseSession, joined: boolean) => {
+    // Quem nao e administrador fica na sessao: so um administrador o tira.
+    if (!joined && !cfg?.canManage && !window.confirm(`Entrar na sessão ${sessionTitle(s)} (${weekdayName(s.day)} ${hourLabel(s.hour)})?\n\nDepois de entrares não podes sair: só um administrador te pode tirar.`)) return;
     setBusy(s.id);
     try {
       if (joined) await api.delete(`/defense/sessions/${s.id}/join`);
@@ -552,7 +597,10 @@ export default function DefensePage() {
       {!cfg || !sessions ? <div className="flex justify-center py-10"><Loader2 size={20} className="animate-spin" /></div> : (
         Array.from({ length: cfg.rooms }, (_, i) => i + 1).map((room) => (
           <div key={room} className="card p-3 overflow-x-auto">
-            <h3 className="font-semibold text-sm mb-2">{roomLabel(cfg, room)}</h3>
+            <h3 className="font-semibold text-sm mb-2 flex items-center gap-1.5">
+              {roomLabel(cfg, room)}
+              {isOnlineRoom(cfg, room) && <span className="text-[11px] font-normal flex items-center gap-1 px-1.5 rounded" style={{ background: 'var(--primary-light)', color: 'var(--primary)' }}><Globe size={11} /> Online · várias sessões à mesma hora</span>}
+            </h3>
             <table className="w-full" style={{ borderCollapse: 'separate', borderSpacing: 3, minWidth: 900 }}>
               <thead>
                 <tr>
@@ -569,53 +617,78 @@ export default function DefensePage() {
                   <tr key={h}>
                     <td className="text-[11px] whitespace-nowrap pr-1" style={{ color: 'var(--text-muted)' }}>{hourLabel(h)}</td>
                     {days.map((d) => {
-                      if (!hoursFor(d, cfg.schedule).includes(h) && !bySlot.get(`${d}|${h}|${room}`)) return <td key={d} style={{ background: 'var(--surface-3)', opacity: 0.35, borderRadius: 4 }} />;
-                      const s = bySlot.get(`${d}|${h}|${room}`);
+                      const list = bySlot.get(`${d}|${h}|${room}`) || [];
+                      if (!hoursFor(d, cfg.schedule).includes(h) && !list.length) return <td key={d} style={{ background: 'var(--surface-3)', opacity: 0.35, borderRadius: 4 }} />;
                       const past = d < today;
-                      if (!s) {
+                      const blk = blockAt(cfg, d, h);
+                      if (blk && !list.length) {
                         return (
-                          <td key={d} style={{ border: '1px dashed var(--border)', borderRadius: 4, height: 34 }}>
-                            {cfg.canCreate && !past && (
-                              <button className="w-full h-full flex items-center justify-center opacity-40 hover:opacity-100" aria-label={`Marcar sessão ${weekdayName(d)} ${hourLabel(h)} sala ${room}`}
-                                onClick={() => setEditing({ initial: { day: d, hour: h, room }, session: null })}><Plus size={13} /></button>
-                            )}
+                          <td key={d} className="text-[10px] text-center" title={`Horário trancado${blk.label ? `: ${blk.label}` : ''}`}
+                            style={{ background: 'repeating-linear-gradient(45deg, var(--surface-3), var(--surface-3) 4px, var(--surface-2) 4px, var(--surface-2) 8px)', borderRadius: 4, height: 34, color: 'var(--text-muted)' }}>
+                            <span className="inline-flex items-center gap-1"><Lock size={10} /> {blk.label || 'Trancado'}</span>
                           </td>
                         );
                       }
-                      const joined = s.participants.some((p) => p.userId === user?.id);
-                      const full = !!cfg.maxPerSession && s.participants.length >= cfg.maxPerSession && !joined;
-                      const blocked = !joined && !cfg.canManage ? balanceBlock(s, (sessions || []).filter((x) => x.day === d), user?.id, new Set(), cfg.fillMin, cfg.maxPerSession, user?.id ? cfg.people[user.id] : undefined) : null;
-                      const canAttach = cfg.canManage || (!!user?.id && s.associate?.userId === user.id);
+                      const online = isOnlineRoom(cfg, room);
+                      const addBtn = cfg.canCreate && !past && !blk && (online || !list.length) ? (
+                        <button className={`w-full flex items-center justify-center opacity-40 hover:opacity-100 ${list.length ? 'mt-1' : 'h-full'}`} aria-label={`Marcar sessão ${weekdayName(d)} ${hourLabel(h)} ${roomLabel(cfg, room)}`}
+                          title={list.length ? 'Marcar outra sessão a esta hora (sala online)' : 'Marcar sessão'}
+                          onClick={() => setEditing({ initial: { day: d, hour: h, room }, session: null })}><Plus size={13} /></button>
+                      ) : null;
+                      if (!list.length) return <td key={d} style={{ border: '1px dashed var(--border)', borderRadius: 4, height: 34 }}>{addBtn}</td>;
                       return (
-                        <td key={d} className="align-top p-1.5 text-[11px]" style={{ background: joined ? 'var(--primary-light)' : 'var(--surface-2)', border: `1px solid ${joined ? 'var(--primary)' : 'var(--border)'}`, borderRadius: 4, opacity: past ? 0.6 : 1 }}>
-                          <button className="font-semibold text-left w-full truncate block" style={{ fontSize: 12 }} disabled={!cfg.canManage}
-                            onClick={() => setEditing({ initial: { day: s.day, hour: s.hour, room: s.room }, session: s })} title={s.notes || sessionTitle(s)}>{sessionTitle(s)}</button>
-                          <div className="truncate" style={{ color: 'var(--text-muted)' }}>
-                            {s.participants.length ? s.participants.map((p) => p.name.split(' ')[0]).join(', ') : 'Ninguém ainda'}
-                            {cfg.maxPerSession ? ` (${s.participants.length}/${cfg.maxPerSession})` : ''}
-                          </div>
-                          {s.associate && <div className="truncate" style={{ color: 'var(--text-muted)' }}>Resp.: {s.associate.name.split(' ')[0]}</div>}
-                          <div className="flex gap-1.5 mt-1 flex-wrap">
-                            {s.contactId && <button onClick={() => setChat(s)} title="Ver chat com o estudante" aria-label="Ver chat"><MessageSquare size={12} /></button>}
-                            {s.slidesUrl ? (
-                              <button onClick={() => openSlides(s.slidesUrl!, s.slidesName)} title={`Slides: ${s.slidesName || ''}`} aria-label="Ver slides" style={{ color: '#059669' }}><FileText size={12} /></button>
-                            ) : canAttach && !past ? (
-                              <label className="cursor-pointer flex items-center" title="Anexar os slides" style={{ color: '#D97706' }}>
-                                {attaching === s.id ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
-                                <input type="file" accept={SLIDES_ACCEPT} className="hidden" disabled={attaching === s.id} onChange={(e) => attach(s, e.target.files?.[0])} />
-                              </label>
-                            ) : null}
-                            {canJoin && !past && joined && lockedDays.has(d) && (
-                              <span title={`Tens de ficar com pelo menos ${cfg.minChoices} sessões neste dia. Para sair desta, escolhe primeiro outra.`} style={{ color: 'var(--text-muted)' }}>
-                                Mínimo
-                              </span>
-                            )}
-                            {canJoin && !past && !(joined && lockedDays.has(d)) && (
-                              <button disabled={busy === s.id || full || !!blocked} onClick={() => toggleJoin(s, joined)} title={joined ? 'Sair desta sessão' : full ? 'Sessão cheia' : blocked || 'Participar nesta sessão'}
-                                className="flex items-center gap-0.5" style={{ color: joined ? '#B91C1C' : 'var(--primary)', opacity: full || blocked ? 0.4 : 1 }}>
-                                {joined ? <LogOut size={12} /> : <LogIn size={12} />} {joined ? 'Sair' : 'Participar'}
-                              </button>
-                            )}
+                        <td key={d} className="align-top" style={{ padding: 0 }}>
+                          <div className="space-y-1">
+                            {list.map((s) => {
+                              const joined = s.participants.some((p) => p.userId === user?.id);
+                              const full = !!cfg.maxPerSession && s.participants.length >= cfg.maxPerSession && !joined;
+                              const blocked = !joined && !cfg.canManage ? balanceBlock(s, (sessions || []).filter((x) => x.day === d), user?.id, new Set(), cfg.fillMin, cfg.maxPerSession, user?.id ? cfg.people[user.id] : undefined) : null;
+                              const canAttach = cfg.canManage || (!!user?.id && s.associate?.userId === user.id);
+                              const border = s.status === 'done' ? '#059669' : s.status === 'not_done' ? '#DC2626' : joined ? 'var(--primary)' : 'var(--border)';
+                              return (
+                                <div key={s.id} className="p-1.5 text-[11px]" style={{ background: joined ? 'var(--primary-light)' : 'var(--surface-2)', border: `1px solid ${border}`, borderRadius: 4, opacity: past && !s.status ? 0.6 : 1 }}>
+                                  <button className="font-semibold text-left w-full truncate flex items-center gap-1" style={{ fontSize: 12 }}
+                                    onClick={() => setDetail(s.id)} title={s.notes || `${sessionTitle(s)} · abrir detalhes e comentários`}>
+                                    {s.status === 'done' && <Check size={12} style={{ color: '#059669', flexShrink: 0 }} />}
+                                    {s.status === 'not_done' && <X size={12} style={{ color: '#DC2626', flexShrink: 0 }} />}
+                                    <span className="truncate">{sessionTitle(s)}</span>
+                                  </button>
+                                  <div className="truncate" style={{ color: 'var(--text-muted)' }}>
+                                    {s.participants.length ? s.participants.map((p) => p.name.split(' ')[0]).join(', ') : 'Ninguém ainda'}
+                                    {cfg.maxPerSession ? ` (${s.participants.length}/${cfg.maxPerSession})` : ''}
+                                  </div>
+                                  {s.associate && <div className="truncate" style={{ color: 'var(--text-muted)' }}>Resp.: {s.associate.name.split(' ')[0]}</div>}
+                                  <div className="flex gap-1.5 mt-1 flex-wrap items-center">
+                                    {s.contactId && <button onClick={() => setChat(s)} title="Ver chat com o estudante" aria-label="Ver chat"><MessageSquare size={12} /></button>}
+                                    {s.slidesUrl ? (
+                                      <button onClick={() => openSlides(s.slidesUrl!, s.slidesName)} title={`Slides: ${s.slidesName || ''}`} aria-label="Ver slides" style={{ color: '#059669' }}><FileText size={12} /></button>
+                                    ) : canAttach && !past ? (
+                                      <label className="cursor-pointer flex items-center" title="Anexar os slides" style={{ color: '#D97706' }}>
+                                        {attaching === s.id ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
+                                        <input type="file" accept={SLIDES_ACCEPT} className="hidden" disabled={attaching === s.id} onChange={(e) => attach(s, e.target.files?.[0])} />
+                                      </label>
+                                    ) : null}
+                                    {s.commentCount > 0 && (
+                                      <button onClick={() => setDetail(s.id)} className="flex items-center gap-0.5" title={`${s.commentCount} comentário(s)`} style={{ color: 'var(--primary)' }}>
+                                        <MessageSquare size={11} fill="currentColor" /> {s.commentCount}
+                                      </button>
+                                    )}
+                                    {canJoin && !past && !joined && (
+                                      <button disabled={busy === s.id || full || !!blocked} onClick={() => toggleJoin(s, false)} title={full ? 'Sessão cheia' : blocked || 'Participar nesta sessão'}
+                                        className="flex items-center gap-0.5" style={{ color: 'var(--primary)', opacity: full || blocked ? 0.4 : 1 }}>
+                                        <LogIn size={12} /> Participar
+                                      </button>
+                                    )}
+                                    {cfg.canManage && !past && joined && (
+                                      <button disabled={busy === s.id} onClick={() => toggleJoin(s, true)} title="Sair desta sessão" className="flex items-center gap-0.5" style={{ color: '#B91C1C' }}>
+                                        <LogOut size={12} /> Sair
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                            {addBtn}
                           </div>
                         </td>
                       );
@@ -631,6 +704,15 @@ export default function DefensePage() {
         <SessionModal cfg={cfg} initial={editing.initial} session={editing.session && (sessions || []).find((x) => x.id === editing.session!.id) || editing.session}
           students={students} onClose={() => setEditing(null)} onSaved={loadWeek} />
       )}
+      {detail && cfg && (() => {
+        const s = (sessions || []).find((x) => x.id === detail);
+        if (!s) return null;
+        return (
+          <SessionDetail cfg={cfg} session={s} today={today} onClose={() => setDetail(null)} onChanged={loadWeek}
+            onEdit={() => { setDetail(null); setEditing({ initial: { day: s.day, hour: s.hour, room: s.room }, session: s }); }}
+            onChat={() => setChat(s)} />
+        );
+      })()}
       {chat && <ChatPreviewModal contactId={chat.contactId} contactName={chat.title} onClose={() => setChat(null)} />}
     </div>
   );

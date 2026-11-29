@@ -1,3 +1,4 @@
+import { releasePaidDeliveries, runScheduledDeliveries } from './autoTask';
 import { Router, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -17,6 +18,17 @@ import {
 import workRoutes, { recordPhaseMove, syncCompletion } from './financeWork';
 
 const router = Router();
+// Envio do trabalho "quando pagar": depois de qualquer mudanca nas Financas, ve se algum estudante ja pagou o necessario.
+router.use((req: AuthRequest, res: Response, next) => {
+  if (req.method !== 'GET') {
+    res.on('finish', () => {
+      if (res.statusCode < 400 && req.user) {
+        releasePaidDeliveries(req.user.workspaceId).then((n) => { if (n) runScheduledDeliveries().catch(() => {}); }).catch(() => {});
+      }
+    });
+  }
+  next();
+});
 
 const FUNDS = ['Dono', 'Previdencia', 'Oportunidade', 'Expansao', 'Empresa'];
 const studentInclude = {
@@ -369,6 +381,34 @@ router.delete('/entries/:id', adminOnly, async (req: AuthRequest, res: Response,
 });
 
 // ---------- Estudantes ----------
+// Envio "quando pagar": estudantes (dos que esta pessoa ve) ligados a um contacto.
+router.get('/contact-students', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const contactId = String(req.query.contactId || '');
+    if (!contactId) throw new AppError('contactId obrigatório', 400);
+    const list = await prisma.financeStudent.findMany({
+      where: { ...(await scopeStudents(req)), contactId }, select: { id: true, code: true, name: true, paidAmount: true, totalValue: true }, orderBy: { updatedAt: 'desc' },
+    });
+    res.json(list);
+  } catch (e) { next(e); }
+});
+
+// Ligar um contacto do WhatsApp a um estudante (o associado so liga os seus; o administrador qualquer um).
+router.post('/students/:id/link-contact', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const st = await prisma.financeStudent.findFirst({ where: { ...(await scopeStudents(req)), id: req.params.id } });
+    if (!st) throw new AppError('Estudante não encontrado', 404);
+    const c = await prisma.contact.findFirst({ where: { id: String(req.body?.contactId || ''), workspaceId: req.user!.workspaceId }, select: { id: true, whatsapp: true, phone: true } });
+    if (!c) throw new AppError('Contacto não encontrado', 404);
+    const up = await prisma.financeStudent.update({
+      where: { id: st.id },
+      data: { contactId: c.id, ...(!st.whatsapp && (c.whatsapp || c.phone) ? { whatsapp: c.whatsapp || c.phone } : {}) },
+      select: { id: true, code: true, name: true, paidAmount: true, totalValue: true },
+    });
+    res.json(up);
+  } catch (e) { next(e); }
+});
+
 router.get('/students', async (req: AuthRequest, res: Response, next) => {
   try {
     const list = await prisma.financeStudent.findMany({
@@ -376,7 +416,11 @@ router.get('/students', async (req: AuthRequest, res: Response, next) => {
       include: studentInclude,
       orderBy: { code: 'desc' },
     });
-    res.json(list.map(studentDto));
+    const waiting = await prisma.scheduledDelivery.groupBy({
+      by: ['studentId'], where: { workspaceId: req.user!.workspaceId, status: { in: ['PENDING', 'RUNNING'] }, trigger: 'payment', studentId: { in: list.map((x) => x.id) } }, _count: true,
+    });
+    const wmap = new Map(waiting.map((w) => [w.studentId, w._count]));
+    res.json(list.map((x) => ({ ...studentDto(x), waitingDeliveries: wmap.get(x.id) || 0 })));
   } catch (e) { next(e); }
 });
 
