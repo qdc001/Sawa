@@ -1039,6 +1039,10 @@ export function needsSecondOpinion(st: LeizProState, u: Understanding, d: Decisi
   if (!/[A-Za-zÀ-ÿ]{2,}/.test(rawText.replace(/\[(IMAGE|VIDEO|DOCUMENT|AUDIO)\]/g, ''))) return null; // so media/emoji
   if (d.action === 'wait') return null;
   if (['start', 'handoff'].includes(st.step)) return null;
+  // Resposta a "o que foi mais dificil?": qualquer resposta leva o texto do guia
+  // (Passo 1.5.1), sem Gemini nem aprovacao (29/11: 12 respostas ficaram por
+  // aprovar e algumas saltavam passos). So uma pergunta vai ao Gemini.
+  if (st.step === 'connection' && d.next.step === 'ask_online' && d.action === 'send_text' && !rawText.includes('?')) return null;
   const modelFields = u.modelFields || [];
   if (modelFields.length) return `dados lidos so pelo modelo local (${modelFields.join(', ')})`;
   const words = rawText.trim().split(/\s+/).length;
@@ -1946,8 +1950,13 @@ export async function handBackToLeiz(workspaceId: string, contactId: string, lea
     }
   }
   const keepKey = st.step === 'pdf_sent' || inferredHit;
+  // A ultima mensagem nossa e um follow-up do guia enviado a mao: conta como feito.
+  CUR = await loadTexts(workspaceId);
+  const lastText = outs.find((m) => m.type === 'TEXT');
+  const fuHit = lastText && lastText.createdAt.getTime() === outs[0]?.createdAt.getTime() ? matchFuKey(lastText.content || '') : null;
+  if (fuHit) summary += `; o follow-up ${fuHit.n} de 3 da etapa já foi feito à mão`;
   const next: LeizProState = {
-    ...st, retries: 0, fu: null, regua: null,
+    ...st, retries: 0, fu: fuHit, regua: null,
     ...(keepKey ? {} : { lastKey: null, lastQuestion: null }),
     ...(st.step === 'paying' ? {} : { payFollow: null }),
   };
@@ -2069,6 +2078,21 @@ export async function inferStepFromHistory(contactId: string): Promise<Partial<L
     const hit = matchInferKey(m.content || '');
     if (hit) return hit;
   }
+  return null;
+}
+
+// Follow-up do guia enviado a mao pela equipa (29/11: a Leiz voltava a mandar o
+// mesmo). Devolve a etapa e quantos ja foram contando com este.
+export function matchFuKey(content: string): { stage: FuStage; n: number } | null {
+  const t = flat(content);
+  for (const stage of Object.keys(FU_KEYS) as FuStage[]) {
+    for (let i = 0; i < 3; i++) {
+      if (templateProbes(FU_KEYS[stage][i]).some((p) => t.includes(p))) return { stage, n: i + 1 };
+    }
+  }
+  // Contactos da regua (do guia ou o texto curto "ja decidiste com qual pacote vais ficar?").
+  if ((['reguaContact1', 'reguaContact2', 'reguaFarewell'] as TemplateKey[]).some((k) => templateProbes(k).some((p) => t.includes(p)))
+    || /conseguiste ver os pacotes|ja decidiste com qual pacote/.test(t)) return { stage: 'package', n: 1 };
   return null;
 }
 
