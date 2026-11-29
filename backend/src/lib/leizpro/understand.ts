@@ -26,6 +26,9 @@ export type Intent =
 export type Understanding = {
   intent: Intent;
   intentSource: 'rule' | 'model' | 'fallback';
+  // Opcao calculada para a supervisora (Gemini), que le a mensagem inteira:
+  // o "sim" nao passa pelo filtro de palavras do modelo local (NOT_YES).
+  bySupervisor?: boolean;
   name: string | null;
   university: string | null;
   course: string | null;
@@ -83,7 +86,10 @@ const RULES: Array<[Intent, RegExp]> = [
   ['problema_acesso', /\b(criar (a )?conta|pede conta|nao consigo (entrar|aceder|acessar|criar)|volta ao inicio|nao entra)\b/],
   ['instalar_app', /\b(instal|apk|play ?store|baixar a app|descarregar a app|onde (baixo|tiro) a app)/],
   ['vidas', /\bvidas?\b/],
-  ['sem_dinheiro', /\b(falid[oa]|(estou|tou|to) (lis[oa]|tes[oa]|a zero|duro|dura|apertad[oa]|sem (dinheiro|massa|guita|nada))|sem massa|sem guita|nao tenho nada|nao tenho (dinheiro|condic\w*|esse valor|o valor|como pagar|massa)|sem condic\w*|sem dinheiro|mal de bolso|bolso (vazio|furado|seco)|(estou|tou|to) sem (cash|kumbu|bolso)|(mes|semana) que vem|proximo mes|fim do mes|meu pai|minha mae|meus pais|nao posso pagar)\b/],
+  ['sem_dinheiro', /\b(falid[oa]|(estou|tou|to) (lis[oa]|tes[oa]|a zero|duro|dura|apertad[oa]|sem (dinheiro|massa|guita|nada))|sem massa|sem guita|nao tenho nada|nao tenho (dinheiro|condic\w*|esse valor|o valor|como pagar|massa)|sem condic\w*|sem dinheiro|mal de bolso|bolso (vazio|furado|seco)|(estou|tou|to) sem (cash|kumbu|bolso)|nao posso pagar)\b/],
+  // "Mes que vem", "o meu pai" so contam como falta de dinheiro quando a mensagem
+  // fala de pagar (24/11: "os exames sao no proximo mes" levou ao Premio).
+  ['sem_dinheiro', /^(?=[\s\S]*\b(pag\w*|dinheiro|valor|mensalidade|activ\w*|ativ\w*|pacote)\b)[\s\S]*\b((mes|semana) que vem|proximo mes|fim do mes|meu pai|minha mae|meus pais)\b/],
   ['acha_caro', /\b(caro|caros|muito dinheiro|desconto|mais barato)\b/],
   // "Isto e burla?" NAO pode receber a resposta do "pagamento e seguro?" (comecava por "E sim").
   ['desconfianca', /\b(burla|burlador|burladores|burlar|esquema|golpe|golpista|fraude|mentira|enganar|roubo|ladr)/],

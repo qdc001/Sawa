@@ -565,7 +565,7 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
   }
   // O modelo le "Hahahaha", "Responde!!!", "Se tiver tempo" como sim. Nas vacinas
   // um sim faz avancar, por isso so vale sem sinais contrarios.
-  if (['ask_online', 'ask_commitment'].includes(stIn.step) && u.intent === 'sim'
+  if (['ask_online', 'ask_commitment'].includes(stIn.step) && u.intent === 'sim' && !u0.bySupervisor
       && (NOT_YES.test(text) || /^(k|h|a|e|ha|he|hi|ka|rs|lol|kk)+$/.test(text.replace(/[^a-z]/g, '')))) {
     u = { ...u, intent: /\b(nao|duvida|duvidas|se (tiver|der|calhar|puder)|indecis\w*|talvez)\b/.test(text) ? 'nao' : 'outro' };
   }
@@ -1217,10 +1217,16 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
   const options: { d: Decision; intent: Intent | null }[] = [];
   const seen = new Set<string>();
   const cands: { d: Decision | null; intent: Intent | null }[] = [{ d, intent: null }, ...CANDIDATE_INTENTS.map((i) => {
-    try { return { d: decide(st, { ...u, intent: i, intentSource: 'model' }, rawText), intent: i }; } catch { return { d: null, intent: i }; }
+    try { return { d: decide(st, { ...u, intent: i, intentSource: 'model', bySupervisor: true }, rawText), intent: i }; } catch { return { d: null, intent: i }; }
   })];
+  // Antes dos pacotes, o Gemini nao pode saltar para a conta, o Premio ou o
+  // acompanhamento: escolhia "criar a conta" a um "sim, estou comprometido" e o
+  // estudante nunca recebia o PDF (28-29/11). Esses caminhos so com a regra.
+  const prePackages = ['start', 'diagnosis', 'connection', 'ask_online', 'ask_commitment'].includes(st.step);
+  const skipsPackages = (s: string) => ['account_help', 'ambassador', 'followup'].includes(s);
   for (const c of cands) {
     if (!c.d || c.d.action === 'handoff' || c.d.action === 'wait' || hasPlaceholders(c.d.parts)) continue;
+    if (c.intent && prePackages && skipsPackages(c.d.next.step)) continue;
     const key = optionText(c.d);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -1309,7 +1315,7 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
         course: pickField('course', u.course, course ? titleCase(course) : null),
       };
       if (fixed.name !== u.name || fixed.university !== u.university || fixed.course !== u.course) {
-        const re = decide(st, { ...fixed, intent: pick.intent || u.intent, intentSource: 'model' }, rawText);
+        const re = decide(st, { ...fixed, intent: pick.intent || u.intent, intentSource: 'model', bySupervisor: true }, rawText);
         if (re.action === 'handoff' || re.action === 'wait' || !hasPlaceholders(re.parts)) chosen = re;
       }
     }
