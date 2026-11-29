@@ -185,12 +185,15 @@ export async function progressOf(codeId: string): Promise<CodeProgress> {
 }
 
 // Nivel ganho (0, 7, 14, 30) e o que falta para o proximo.
-export function earnedLevel(p: CodeProgress): { days: number; waiting: '14w' | '30w' | null; next: string } {
-  let days = 0;
+// `base`: premio ja activado pela equipa (o proximo parte dai, mesmo que tenha
+// sido dado antes das regras do v38, como o ZN001).
+export function earnedLevel(p: CodeProgress, base = 0): { days: number; waiting: '14w' | '30w' | null; next: string } {
+  let earned = 0;
   for (const l of LEVELS) {
-    if (p.valid >= l.valid && p.packages >= l.packages && p.paid >= l.paid) days = l.days;
+    if (p.valid >= l.valid && p.packages >= l.packages && p.paid >= l.paid) earned = l.days;
     else break;
   }
+  const days = Math.max(earned, base);
   let waiting: '14w' | '30w' | null = null;
   if (days === 7 && p.valid >= 10) waiting = '14w';
   if (days === 14 && p.valid >= 15) waiting = '30w';
@@ -200,7 +203,7 @@ export function earnedLevel(p: CodeProgress): { days: number; waiting: '14w' | '
   else if (days === 7) next = p.valid < 10 ? f(10 - p.valid, ' para os 14 dias') : f(3 - p.packages, ' chegar aos pacotes para os 14 dias');
   else if (days === 14) next = p.valid < 15 ? f(15 - p.valid, ' para os 30 dias') : 'falta 1 colega aderir a um pacote para os 30 dias';
   else next = 'prémio máximo';
-  return { days, waiting, next };
+  return { days: earned, waiting, next };
 }
 
 // Avisa a equipa quando um codigo chega a um nivel (ou fica a espera da etapa).
@@ -208,7 +211,7 @@ export async function evaluateCode(codeId: string): Promise<void> {
   const row = await prisma.referralCode.findUnique({ where: { id: codeId } });
   if (!row) return;
   const p = await progressOf(codeId);
-  const { days, waiting } = earnedLevel(p);
+  const { days, waiting } = earnedLevel(p, row.level);
   const notified = new Set<string>(Array.isArray(row.notified) ? (row.notified as string[]) : []);
   const events: string[] = [];
   for (const l of LEVELS) if (days >= l.days && l.days > row.level && !notified.has(String(l.days))) events.push(String(l.days));
@@ -292,7 +295,7 @@ export async function listReferrals(workspaceId: string) {
   const out = [];
   for (const r of rows) {
     const p = await progressOf(r.id);
-    const e = earnedLevel(p);
+    const e = earnedLevel(p, r.level);
     const endAt = r.activatedAt && r.level ? new Date(r.activatedAt.getTime() + r.level * 86_400_000) : null;
     out.push({
       id: r.id, code: r.code, name: r.ownerName, phone: r.ownerPhone, contactId: r.ownerContactId,

@@ -1158,7 +1158,7 @@ router.post('/leizpro/referrals/:id/send', async (req: AuthRequest, res: Respons
     if (!row) throw new AppError('Codigo nao encontrado', 404);
     const { progressOf, earnedLevel } = await import('../lib/leizpro/referral');
     const p = await progressOf(row.id);
-    const e = earnedLevel(p);
+    const e = earnedLevel(p, row.level);
     const level = LEVEL[kind];
     if (level && e.days < level) throw new AppError(`Ainda não chegou a este prémio (${e.next})`, 400);
     if (kind === 'prize14Wait' && e.waiting !== '14w') throw new AppError('Este código não está à espera dos 14 dias', 400);
