@@ -247,6 +247,45 @@ async function alertTeam(workspaceId: string, contactId: string, title: string, 
   void contactId;
 }
 
+// ---- Registo de um codigo ja enviado a mao ---------------------------------------------
+// Para codigos que a equipa mandou antes do sistema existir (29/11: Ester, ZN001).
+// Os colegas indicados contam mesmo que tenham chegado antes do registo.
+export async function registerExisting(workspaceId: string, o: {
+  ownerContactId: string; code: string; level: number; activatedAt: Date | null; colleagues: string[];
+}): Promise<{ code: string; linked: string[]; skipped: string[] }> {
+  const m = o.code.toUpperCase().match(/^ZN(\d{3,})$/);
+  if (!m) throw new Error('código inválido (ZN001, ZN002...)');
+  const { loadState } = await import('./engine');
+  const st = await loadState(workspaceId, o.ownerContactId);
+  const contact = await prisma.contact.findUnique({ where: { id: o.ownerContactId }, select: { firstName: true, lastName: true, whatsapp: true, phone: true } });
+  if (!contact) throw new Error('estudante não encontrado');
+  const { examSubjectsFor } = await import('./engine');
+  const notified = LEVELS.filter((l) => l.days <= o.level).map((l) => String(l.days));
+  const row = await prisma.referralCode.create({
+    data: {
+      workspaceId, seq: Number(m[1]), code: `ZN${m[1]}`, ownerContactId: o.ownerContactId,
+      ownerName: shortName(st.name) || shortName([contact.firstName, contact.lastName].filter(Boolean).join(' ')) || null,
+      ownerPhone: contact.whatsapp || contact.phone || null, subjects: examSubjectsFor(st).slice(0, 2) as any,
+      level: o.level, activatedAt: o.activatedAt, notified: notified as any,
+    },
+  });
+  const linked: string[] = []; const skipped: string[] = [];
+  for (const cid of o.colleagues) {
+    if (cid === o.ownerContactId) { skipped.push(cid); continue; }
+    try {
+      await prisma.referralLead.create({ data: { workspaceId, codeId: row.id, contactId: cid } });
+    } catch (e: any) {
+      if (e?.code === 'P2002') { skipped.push(cid); continue; }
+      throw e;
+    }
+    linked.push(cid);
+    await tagContact(workspaceId, cid, `Indicado por ${row.code}`);
+    await syncReferral(workspaceId, cid, await loadState(workspaceId, cid));
+  }
+  await evaluateCode(row.id);
+  return { code: row.code, linked, skipped };
+}
+
 // ---- Pagina Convites ------------------------------------------------------------------
 export async function listReferrals(workspaceId: string) {
   const rows = await prisma.referralCode.findMany({ where: { workspaceId }, orderBy: { seq: 'desc' } });

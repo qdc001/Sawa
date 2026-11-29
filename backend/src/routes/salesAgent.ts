@@ -1102,6 +1102,29 @@ router.get('/leizpro/referrals', async (req: AuthRequest, res: Response, next) =
   } catch (e) { next(e); }
 });
 
+// POST /api/sales-agent/leizpro/referrals/register {ownerContactId, code, level?, activatedAt?, colleagues: contactId[]}
+// Regista um codigo que a equipa ja mandou a mao, com os colegas indicados.
+router.post('/leizpro/referrals/register', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const workspaceId = req.user!.workspaceId;
+    if (!(await isLeizProWorkspace(workspaceId))) throw new AppError('Disponivel so no workspace da Leiz Pro', 400);
+    const b = req.body || {};
+    if (typeof b.ownerContactId !== 'string' || typeof b.code !== 'string') throw new AppError('ownerContactId e code obrigatorios', 400);
+    const colleagues = Array.isArray(b.colleagues) ? b.colleagues.filter((x: any) => typeof x === 'string') : [];
+    const found = await prisma.contact.count({ where: { workspaceId, id: { in: [b.ownerContactId, ...colleagues] } } });
+    if (found !== new Set([b.ownerContactId, ...colleagues]).size) throw new AppError('Contacto fora deste workspace', 400);
+    const level = [0, 7, 14, 30].includes(Number(b.level)) ? Number(b.level) : 0;
+    const { registerExisting } = await import('../lib/leizpro/referral');
+    const out = await registerExisting(workspaceId, {
+      ownerContactId: b.ownerContactId, code: b.code, level, activatedAt: b.activatedAt ? new Date(b.activatedAt) : null, colleagues,
+    });
+    res.json({ ok: true, ...out });
+  } catch (e: any) {
+    if (e?.code === 'P2002') return next(new AppError('Esse código ou esse estudante já estão registados', 400));
+    next(e);
+  }
+});
+
 // GET /api/sales-agent/leizpro/referrals/:id/leads: colegas de um codigo.
 router.get('/leizpro/referrals/:id/leads', async (req: AuthRequest, res: Response, next) => {
   try {
