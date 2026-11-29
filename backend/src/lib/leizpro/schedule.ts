@@ -129,10 +129,12 @@ export function parseTimeChoice(text: string, offered: Slot[] | null, now = new 
   return inHours ? { kind: 'slot', at } : { kind: 'out_of_hours', at };
 }
 
-// Dia combinado no envio dos pacotes (Passo 1.5.3): amanha as 18h, para o
-// estudante ver com calma. A regua de follow-up (Fluxo 6) conta a partir dai.
+// Dia combinado no envio dos pacotes (Passo 1.5.3). A regua de follow-up
+// (Fluxo 6) conta a partir dai. Nunca mais de 18 horas depois (29/11): ate as
+// 15h (3 horas antes das 18h) e hoje as 18h; depois disso, amanha as 9h.
 export function decisionSlot(now = new Date()): Slot {
   const n = toLocal(now);
-  const at = fromLocal(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + 1, 18);
+  const y = n.getUTCFullYear(), m = n.getUTCMonth(), d = n.getUTCDate();
+  const at = n.getUTCHours() < 15 ? fromLocal(y, m, d, 18) : fromLocal(y, m, d + 1, 9);
   return { iso: at.toISOString(), label: slotLabel(at, now) };
 }
