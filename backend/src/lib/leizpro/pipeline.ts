@@ -176,6 +176,9 @@ export async function syncStage(workspaceId: string, contactId: string, st: Leiz
   const { syncReguaTasks, syncPayTask } = await import('./reguaTasks');
   await syncReguaTasks(workspaceId, contactId, st);
   await syncPayTask(workspaceId, contactId, st);
+  // Premio Super Nerd por mensagem: o colega indicado conta quando der o curso.
+  const { syncReferral } = await import('./referral');
+  await syncReferral(workspaceId, contactId, st);
 }
 
 const normKey = (x: string) => normBase(x).replace(/[^a-z0-9]+/g, ' ').trim();

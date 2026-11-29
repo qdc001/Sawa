@@ -1926,3 +1926,48 @@ model ScheduledDelivery {
   @@index([workspaceId, contactId])
   @@map("scheduled_deliveries")
 }
+
+// Premio Super Nerd por mensagem (guia v38, Fluxo 5): codigo de convite do
+// estudante que aceitou partilhar (ZN001, ZN002...). Nunca se repete.
+model ReferralCode {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  seq            Int
+  code           String
+  ownerContactId String
+  ownerName      String?
+  ownerPhone     String?
+  // As 2 disciplinas que o premio abre (escolha do estudante).
+  subjects       Json      @default("[]")
+  // Nivel ja avisado a equipa (0, 7, 14, 30) e espera avisada ("10w", "15w").
+  notified       Json      @default("[]")
+  // Nivel activado pela equipa (0 = nenhum) e data do 1.o premio (os dias contam dai).
+  level          Int       @default(0)
+  activatedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([workspaceId, seq])
+  @@unique([workspaceId, code])
+  @@unique([workspaceId, ownerContactId])
+  @@map("referral_codes")
+}
+
+// Colega que nos escreveu com um codigo. Cada colega conta uma vez, para um so codigo.
+model ReferralLead {
+  id          String    @id @default(cuid())
+  workspaceId String
+  codeId      String
+  contactId   String
+  // Valido: deu nome, universidade e curso (Passo 1.3).
+  validAt     DateTime?
+  // Chegou aos pacotes (recebeu o PDF, Passo 1.5.3).
+  packagesAt  DateTime?
+  // Aderiu a um pacote (acesso activado).
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, contactId])
+  @@index([codeId])
+  @@map("referral_leads")
+}

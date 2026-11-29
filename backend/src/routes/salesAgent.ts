@@ -1091,4 +1091,84 @@ router.put('/leizpro/texts', async (req: AuthRequest, res: Response, next) => {
   } catch (e) { next(e); }
 });
 
+// ---- Premio Super Nerd por mensagem (guia v38, Fluxo 5) ----------------------------
+// GET /api/sales-agent/leizpro/referrals: codigos de convite e progresso.
+router.get('/leizpro/referrals', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const workspaceId = req.user!.workspaceId;
+    if (!(await isLeizProWorkspace(workspaceId))) throw new AppError('Disponivel so no workspace da Leiz Pro', 400);
+    const { listReferrals } = await import('../lib/leizpro/referral');
+    res.json({ items: await listReferrals(workspaceId) });
+  } catch (e) { next(e); }
+});
+
+// GET /api/sales-agent/leizpro/referrals/:id/leads: colegas de um codigo.
+router.get('/leizpro/referrals/:id/leads', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const { referralLeadsOf } = await import('../lib/leizpro/referral');
+    res.json({ items: await referralLeadsOf(req.user!.workspaceId, req.params.id) });
+  } catch (e) { next(e); }
+});
+
+// POST /api/sales-agent/leizpro/referrals/:id {subjects}: as 2 disciplinas do premio.
+router.post('/leizpro/referrals/:id', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const subjects = Array.isArray(req.body?.subjects) ? req.body.subjects.map((x: any) => String(x).trim()).filter(Boolean).slice(0, 2) : null;
+    if (!subjects) throw new AppError('subjects obrigatorio', 400);
+    const r = await prisma.referralCode.updateMany({ where: { id: req.params.id, workspaceId: req.user!.workspaceId }, data: { subjects } });
+    if (!r.count) throw new AppError('Codigo nao encontrado', 404);
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// POST /api/sales-agent/leizpro/referrals/:id/send {kind}
+//   prize7 | prize14 | prize30: a equipa activou o acesso na plataforma. Regista o
+//     nivel (a data do 1.o premio fica guardada) e envia a mensagem do premio.
+//   prize14Wait | prize30Wait | ambStatus: so envia a mensagem.
+router.post('/leizpro/referrals/:id/send', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const workspaceId = req.user!.workspaceId;
+    const kind = String(req.body?.kind || '');
+    const LEVEL: Record<string, number> = { prize7: 7, prize14: 14, prize30: 30 };
+    if (![...Object.keys(LEVEL), 'prize14Wait', 'prize30Wait', 'ambStatus'].includes(kind)) throw new AppError('kind invalido', 400);
+    const row = await prisma.referralCode.findFirst({ where: { id: req.params.id, workspaceId } });
+    if (!row) throw new AppError('Codigo nao encontrado', 404);
+    const { progressOf, earnedLevel } = await import('../lib/leizpro/referral');
+    const p = await progressOf(row.id);
+    const e = earnedLevel(p);
+    const level = LEVEL[kind];
+    if (level && e.days < level) throw new AppError(`Ainda não chegou a este prémio (${e.next})`, 400);
+    if (kind === 'prize14Wait' && e.waiting !== '14w') throw new AppError('Este código não está à espera dos 14 dias', 400);
+    if (kind === 'prize30Wait' && e.waiting !== '30w') throw new AppError('Este código não está à espera dos 30 dias', 400);
+    const subjects = (Array.isArray(row.subjects) ? (row.subjects as string[]) : []);
+    if (kind === 'prize7' && !subjects.length) throw new AppError('Escolhe primeiro as 2 disciplinas do prémio', 400);
+    const { referralMessage } = await import('../lib/leizpro/engine');
+    const vars: Record<string, string> = {
+      disciplinas: subjects.join(' e '), n: String(kind === 'prize14Wait' ? p.packages : p.valid), faltam: String(Math.max(0, 5 - p.valid)),
+    };
+    const parts = await referralMessage(workspaceId, kind as any, row.ownerName, vars);
+    const { sendTextToContact } = await import('../lib/contactMessage');
+    for (const content of parts) {
+      const r = await sendTextToContact({ io: (global as any).io, workspaceId, userId: req.user!.id, contactId: row.ownerContactId, content });
+      if (!r.ok) throw new AppError(`Não foi possível enviar: ${r.error}`, 400);
+    }
+    if (level && level > row.level) {
+      await prisma.referralCode.update({ where: { id: row.id }, data: { level, activatedAt: row.activatedAt || new Date() } });
+    }
+    // Registo de estado depois do envio: a Leiz nao trata estas mensagens como
+    // escritas pela equipa (nao as absorve nem muda o passo do estudante).
+    const { loadState } = await import('../lib/leizpro/engine');
+    const st = await loadState(workspaceId, row.ownerContactId);
+    await prisma.aiSalesSuggestion.create({
+      data: {
+        workspaceId, contactId: row.ownerContactId, parts: parts as any, action: 'wait', productFileIds: [] as any,
+        actionPayload: { leizpro: st, referral: { code: row.code, kind } } as any,
+        reasoning: `Prémio Super Nerd por mensagem (${row.code}): enviado pela página Convites (${kind}).`,
+        principlesUsed: [] as any, modelUsed: 'leizpro:convite', status: 'APPROVED', decidedAt: new Date(), decidedById: req.user!.id,
+      },
+    });
+    res.json({ ok: true, sent: parts.length });
+  } catch (e) { next(e); }
+});
+
 export default router;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Sparkles, Loader2, Save, RefreshCw, BookOpen, Building2, MessageSquare, Brain, ChevronRight, GraduationCap, PenLine, Power, Zap, Eye, AlertTriangle, Trash2 } from 'lucide-react';
+import { Sparkles, Loader2, Save, RefreshCw, BookOpen, Building2, MessageSquare, Brain, ChevronRight, GraduationCap, PenLine, Gift, Power, Zap, Eye, AlertTriangle, Trash2 } from 'lucide-react';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
 import AiCoachingPanel from '../components/AiCoachingPanel';
@@ -7,6 +7,7 @@ import AiUsageBars from '../components/AiUsageBars';
 import { useAuthStore } from '../store';
 import LeizyKnowledgePanel from '../components/LeizyKnowledgePanel';
 import LeizProTextsPanel, { type LeizProTextItem } from '../components/LeizProTextsPanel';
+import LeizProReferralsPanel from '../components/LeizProReferralsPanel';
 import { useIsLegacy } from '../lib/useUiMode';
 
 type SectorKey = 'imobiliaria' | 'clinica' | 'escola' | 'consultoria' | 'outro';
@@ -44,7 +45,7 @@ interface KnowledgePreview {
   stats: { principlesAvailable: number; principlesActive: number; sectorsAvailable: number };
 }
 
-type Tab = 'persona' | 'sector' | 'instructions' | 'knowledge' | 'coach' | 'memory' | 'leizpro';
+type Tab = 'persona' | 'sector' | 'instructions' | 'knowledge' | 'coach' | 'memory' | 'leizpro' | 'convites';
 
 export default function SalesAgentPage() {
   const [tab, setTab] = useState<Tab>('persona');
@@ -330,6 +331,7 @@ export default function SalesAgentPage() {
           { id: 'coach', label: 'Treinar Leizy', icon: GraduationCap },
           { id: 'memory', label: 'Memória aprendida', icon: Brain },
           leizProItems && { id: 'leizpro' as Tab, label: 'Textos da Sherone', icon: PenLine },
+          leizProItems && { id: 'convites' as Tab, label: 'Convites', icon: Gift },
         ].filter(Boolean)) as { id: Tab; label: string; icon: any }[]).map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -348,6 +350,8 @@ export default function SalesAgentPage() {
 
       {tab === 'leizpro' && leizProItems ? (
         <LeizProTextsPanel items={leizProItems} onSaved={setLeizProItems} />
+      ) : tab === 'convites' && leizProItems ? (
+        <LeizProReferralsPanel />
       ) : tab === 'coach' ? (
         <AiCoachingPanel />
       ) : tab === 'knowledge' ? (

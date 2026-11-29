@@ -400,7 +400,7 @@ add('amb', 'nosilence', ['Isto é burla', 'Onde fica o ecrã Convidar?', 'E se e
 add('ambno', 'key:ambGiveUp', ['Não consigo mesmo', 'Não', 'Não dá', 'Simplesmente não consigo', 'Não consigo, desculpa']);
 add('ambno', 'key:ambYes', ['Afinal consigo', 'Ok vou tentar', 'Sim, vou tentar']);
 add('ambno', 'action:handoff', ['O meu pai não me deixa usar o telemóvel', 'Estou internado no hospital']);
-add('ambshy', 'key:ambReady', ['Sim', 'Quero', 'Manda', 'Sim por favor', 'Pode mandar', 'Sim quero', 'Ok manda']);
+add('ambshy', 'key:ambYes', ['Sim', 'Quero', 'Manda', 'Sim por favor', 'Pode mandar', 'Sim quero', 'Ok manda']);
 add('ambshy', 'key:ambGiveUp', ['Não', 'Não precisa', 'Mesmo assim não consigo', 'Tenho vergonha na mesma']);
 add('ambfu2', 'key:ambGiveUp', ['Agora não', 'Não é o momento', 'Não dá agora']);
 add('ambfu2', 'key:ambYes', ['Sim consigo', 'Vou fazer hoje', 'Consigo sim']);
@@ -539,7 +539,7 @@ const CHAINS: Chain[] = [
     final: (st) => !!st.name && /paula/i.test(st.name) && st.university === 'UEM' },
   { name: 'sem dinheiro -> embaixador -> vergonha -> mensagem pronta', expect: 'recebe a mensagem pronta',
     msgs: ['Olá! Vi o anúncio da Zona Nerd e gostaria de saber como fazer parte.', 'Ana, UEM', 'Direito', 'Português', 'Sim', 'Sim', 'Não tenho dinheiro', 'Não consigo', 'Tenho vergonha', 'Sim'],
-    final: (st) => st.lastKey === 'ambReady' },
+    final: (st) => st.lastKey === 'ambYes' },
   { name: 'sem dinheiro no pagamento -> consegue', expect: 'onde fica o botao e proximo contacto',
     msgs: ['Olá! Vi o anúncio da Zona Nerd e gostaria de saber como fazer parte.', 'Ana, UEM', 'Direito', 'nada', 'Sim', 'Sim', 'Quero o B', 'Afinal não tenho dinheiro', 'Consigo'],
     final: (st) => st.lastKey === 'ambYes' && st.step === 'followup' },

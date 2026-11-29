@@ -152,6 +152,13 @@ export const T = {
     'Com qual dos pacotes vais ficar?',
   ],
 
+  // "Vou falar com a minha mana / o meu pai" depois dos pacotes: mantem o dia
+  // combinado para saber o pacote. {quem}: "a tua mana", "o teu pai"...
+  consultFamily: [
+    'Claro, [NOME]! 😊 Fala com {quem} com calma.',
+    'Posso falar contigo {opcao1} para me dizeres com qual pacote vais ficar?',
+  ],
+
   // Resposta durante a regua (ou "ja decidi"): volta a pergunta do pacote.
   askPackage: [
     'Boa, [NOME]! 😊 Com qual dos pacotes vais ficar?',
@@ -377,56 +384,82 @@ export const T = {
     'O percurso começa pela base de propósito e vai subindo até às questões mais difíceis, que ficam nos capítulos seguintes, no modo Super Nerd.',
     'Faz as perguntas tipo exame do capítulo 1: elas mostram o teu nível real. 🎯 Diz-me depois quantas acertas.',
   ],
-  // "NAO TENHO CONDICOES AGORA" (v31): o Premio Embaixador e a alternativa
-  // para nao ficar sem estudar.
+  // "NAO TENHO CONDICOES AGORA" (v38): Premio Super Nerd por mensagem. O
+  // estudante reencaminha uma mensagem com o codigo de convite dele (ZN001...).
   noMoney: [
     'Entendo, [NOME], e obrigado por seres sincero(a). 😊',
-    'Para não ficares sem estudar, a alternativa que temos é esta: na plataforma, no ecrã "Convidar", partilha o teu link com colegas que também vão fazer exame. Quando 5 deles criarem conta pelo teu link, ganhas 7 dias de acesso completo, grátis.',
+    'Para não ficares sem estudar, a alternativa que temos é esta: mando-te uma mensagem pronta e tu reencaminhas para colegas que também vão fazer exame. Por cada colega que nos escrever e disser que curso vai fazer, avanças no prémio:\n\n- 5 colegas: 7 dias de acesso completo, grátis\n- 10 colegas: 14 dias (pelo menos 3 deles têm de avançar até aos pacotes)\n- 15 colegas: 30 dias (pelo menos 1 deles tem de aderir a um pacote)',
     'E o capítulo 1 de todas as disciplinas continua grátis para ti.',
     'Consegues fazer isso?',
   ],
-  fuAmb1: ['[NOME], muitos estudantes conseguem os 5 colegas só a pôr o link no estado do WhatsApp e nos grupos da turma. 😊 Consegues fazer o mesmo hoje?'],
+  fuAmb1: ['[NOME], muitos estudantes conseguem os 5 colegas só a pôr a mensagem no estado do WhatsApp e nos grupos da turma. 😊 Consegues fazer o mesmo hoje?'],
   fuAmb2: ['[NOME], se agora não for o momento para isto, podes me dizer sem problema. Prefiro saber, para não te estar a incomodar. 😊'],
-  fuAmb3: ['[NOME], não te vou insistir mais com isto. 😊 O teu link continua no ecrã "Convidar" e o capítulo 1 continua grátis. Quando quiseres retomar, é só me dizeres aqui.'],
-  // Disse que consegue
+  fuAmb3: ['[NOME], não te vou insistir mais com isto. 😊 Quando quiseres a mensagem para os teus colegas, é só pedires, e o capítulo 1 continua grátis. Até breve!'],
+  // Disse que consegue: o CRM gera o codigo ({codigo}) e o link ({link}).
   ambYes: [
-    'Boa, [NOME]! 💪 Abre a plataforma e toca em "Convidar" (também há um botão de partilhar no topo do Início e do Perfil). Depois toca em partilhar e envia aos teus colegas e aos teus grupos do WhatsApp.',
-    'Quando os 5 criarem conta pelo teu link, os 7 dias abrem sozinhos. Falamos {opcao1} para ver quantos já entraram?',
+    'Boa, [NOME]! 💪 Vou mandar-te a mensagem a seguir. Reencaminha-a para os teus colegas e para os grupos do WhatsApp onde estás. Também a podes pôr no teu estado.',
+    'O teu código de convite é {codigo}. Vai na mensagem e é assim que sabemos que os colegas vieram da tua parte. Eu vou contando e aviso-te quando chegares aos 5. Falamos {opcao1}?',
+  ],
+  // Logo a seguir, numa mensagem separada (e esta que ele reencaminha).
+  ambReady: [
+    'Olá! Estou a preparar o exame de admissão com a Zona Nerd. Tem vídeos, resumos e perguntas tipo exame, e o capítulo 1 de todas as disciplinas é grátis. 📚\n\nSe também vais fazer exame, manda mensagem à Zona Nerd por este link e eles ajudam-te a começar:\n{link}',
   ],
   // Disse que nao consegue
   ambNo: [
     'Oh, [NOME]. 😕 Neste momento, esta é a única forma que tenho de te ajudar.',
     'O que te impede de fazer isso?',
   ],
-  fuAmbNo1: ['Olá, [NOME]! Se for por não conheceres ninguém que vai fazer exame, podes pôr o link no teu estado do WhatsApp ou nos grupos onde estás. Queres que te mande uma mensagem pronta para enviares?'],
-  fuAmbNo2: ['[NOME], se partilhar o link não der para ti agora, diz-me sem problema. Assim sei como te posso ajudar daqui para a frente. 😊'],
+  fuAmbNo1: ['Olá, [NOME]! Se for por não conheceres ninguém que vai fazer exame, podes pôr a mensagem no teu estado do WhatsApp ou nos grupos onde estás. Queres que ta mande já?'],
+  fuAmbNo2: ['[NOME], se partilhar a mensagem não der para ti agora, diz-me sem problema. Assim sei como te posso ajudar daqui para a frente. 😊'],
   fuAmbNo3: ['[NOME], não te vou insistir mais com isto. 😊 O capítulo 1 continua grátis para ti. Quando a situação mudar, é só me dizeres aqui.'],
   // Motivos
   ambNoOne: [
     'Não precisa de ser só da tua turma, [NOME]. Pode ser amigos, primos, vizinhos ou alguém do teu bairro que também vai fazer exame este ano.',
-    'Podes pôr o link no teu estado do WhatsApp e nos grupos onde estás. Consegues tentar hoje?',
+    'Podes pôr a mensagem no teu estado do WhatsApp e nos grupos onde estás. Consegues tentar hoje?',
   ],
   ambShy: [
-    'Entendo, [NOME]. Mas não estás a pedir favor: estás a partilhar uma plataforma onde eles também estudam o capítulo 1 grátis. Estás a ajudá-los também. 😊',
-    'Queres que te mande uma mensagem pronta para enviares aos teus colegas?',
-  ],
-  // Mensagem pronta (a equipa nao tem o link de cada estudante: ele junta o dele)
-  ambReady: [
-    'Aqui está, [NOME]. 😊 Copia esta mensagem e, no fim, cola o teu link do ecrã "Convidar" (ou envia-a pelo botão de partilhar, que já leva o teu link):',
-    'Olá! Estou a preparar o exame de admissão na Zona Nerd. Tem vídeos, resumos e perguntas tipo exame, e o capítulo 1 de todas as disciplinas é grátis. Cria a tua conta por este link:',
+    'Entendo, [NOME]. Mas não estás a pedir favor: estás a mostrar aos teus colegas uma forma de estudarem grátis o capítulo 1. Estás a ajudá-los também. 😊',
+    'A mensagem já está pronta, só tens de reencaminhar. Consegues?',
   ],
   ambNoData: [
-    'Partilhar o link gasta muito pouco, [NOME]. Podes fazer quando tiveres Wi-Fi ou um pouco de dados, e enviar para vários colegas de uma vez.',
+    'Reencaminhar uma mensagem gasta muito pouco, [NOME]. Podes fazer quando tiveres Wi-Fi ou um pouco de dados, e mandar para vários colegas de uma vez.',
     'Consegues fazer isso até {dia}?',
   ],
   ambSlow: [
-    'Não precisas dos 5 de uma vez, [NOME]. Cada colega que cria conta pelo teu link já conta, e enquanto isso continuas a estudar o capítulo 1.',
+    'Não precisas dos 5 de uma vez, [NOME]. Cada colega que nos escreve da tua parte já conta, e enquanto isso continuas a estudar o capítulo 1.',
     'Começa hoje com 2 ou 3 colegas. Falamos {opcao1} para ver quantos já entraram?',
   ],
   // Se mesmo assim nao conseguir: despedida calorosa e proximo contacto
   ambGiveUp: [
     'Está bem, [NOME], sem pressão. 😊 Continua a estudar o capítulo 1, que é grátis.',
     'Se a situação mudar ou conseguires os colegas, é só me dizeres aqui. Falo contigo {dia} para saber como vai o estudo, pode ser?',
+  ],
+  // Ponto da situacao (no contacto marcado). {n}: colegas validos; {faltam}: para os 5.
+  ambStatus: [
+    'Olá, [NOME]! 😊 Até agora {n} colegas já nos escreveram da tua parte e disseram o curso. Faltam {faltam} para ganhares os 7 dias. Consegues mandar a mensagem a mais alguns hoje?',
+  ],
+  // Premios (a equipa activa o acesso no painel e o Klaru envia). {disciplinas}: as 2 escolhidas.
+  prize7: [
+    'Boa notícia, [NOME]! 🎉 5 colegas já nos escreveram da tua parte. O teu acesso completo de 7 dias a {disciplinas} já está activo.',
+    'Com mais 5, e se pelo menos 3 dos teus colegas avançarem até aos pacotes, passas para 14 dias. Continua a partilhar! 💪',
+  ],
+  prize14: [
+    '[NOME], já são 10 colegas! 🎉 O teu acesso passou para 14 dias no total.',
+    'Com mais 5, e se pelo menos 1 dos teus colegas aderir a um pacote, chegas aos 30 dias.',
+  ],
+  prize14Wait: [
+    '[NOME], já tens 10 colegas! 🎉 Para os 14 dias, só falta que pelo menos 3 deles avancem connosco até aos pacotes. Já vão {n}.',
+    'Se puderes, fala com eles e incentiva-os a continuar a conversa connosco. 💪',
+  ],
+  prize30: [
+    '[NOME], chegaste aos 15 colegas e um deles já aderiu a um pacote! 🏆 Ganhaste 30 dias de acesso completo. Obrigado por ajudares os teus colegas a estudar.',
+  ],
+  prize30Wait: [
+    '[NOME], já tens 15 colegas! 🎉 Para os 30 dias, só falta que pelo menos 1 deles adira a um pacote. Enquanto isso, continuas com os teus 14 dias.',
+  ],
+  // Colega que diz que veio da parte de alguem, sem codigo (ou com um que nao existe).
+  referralWho: [
+    'Quem te mandou a mensagem? Tens o código de convite dessa pessoa?',
   ],
   // "E gratis?", "tem taxas?", "afinal nao e mahala?"
   isFree: [

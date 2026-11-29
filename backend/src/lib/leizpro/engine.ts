@@ -28,6 +28,7 @@ import { understand, norm, LEIZPRO_MODEL, presentIn, validName, titleCase, findU
 import { askVertex, vertexEnabled, vertexModel } from './vertex';
 import { examSubjects, examOptions, findCourseIn } from './courses';
 import { syncStage } from './pipeline';
+import { CODE_MARK, LINK_MARK, handleInboundReferral, fillReferralMarks } from './referral';
 import { proposeSlots, decisionSlot, parseTimeChoice, slotLabel, type Slot } from './schedule';
 import { payDayAt } from './fuTiming';
 import { type Access, type AccessKey, daysLeft } from './access';
@@ -75,6 +76,8 @@ export type LeizProState = {
   // Dia combinado pela equipa numa mensagem dela ("ficamos com quarta"): o 1.o
   // follow-up da etapa sai nesse dia, em vez do compasso dos tiques.
   fuAt?: string | null;
+  // Codigo de convite do Premio Super Nerd por mensagem (ZN001...), se ja recebeu.
+  refCode?: string | null;
   // Acesso activo (guia v34): datas lidas das boas-vindas da equipa.
   access: Access | null;
   lastKey: TemplateKey | null;
@@ -225,6 +228,25 @@ function withSlot(st: LeizProState, notToday = false): LeizProState {
   return { ...st, offered: proposeSlots(new Date(), notToday) };
 }
 
+// "Vou falar com a minha mana", "tenho de ver com o meu pai", "vou perguntar aos
+// meus pais": devolve "a tua mana" / "o teu pai" / "os teus pais" (texto sem acentos).
+const FAMILY: Array<[RegExp, string]> = [
+  [/\b(pais|encarregados)\b/, 'os teus pais'],
+  [/\b(mana|irma)\b/, 'a tua mana'], [/\b(mano|irmao)\b/, 'o teu irmão'],
+  [/\b(mae|mamae|mama|mamã)\b/, 'a tua mãe'], [/\b(pai|papai|papa)\b/, 'o teu pai'],
+  [/\btia\b/, 'a tua tia'], [/\btio\b/, 'o teu tio'], [/\bavo\b/, 'a tua família'],
+  [/\b(encarregad[oa])\b/, 'o teu encarregado'], [/\bfamilia\b/, 'a tua família'],
+  [/\b(marido|esposo)\b/, 'o teu marido'], [/\besposa\b/, 'a tua esposa'],
+  [/\bnamorad[oa]\b/, 'quem te vai ajudar'], [/\b(madrinha|padrinho|prima|primo)\b/, 'quem te vai ajudar'],
+];
+export function familyConsult(text: string): string | null {
+  const m = text.match(/\b(vou|tenho (de|que)|preciso (de )?|deixa(-me| me)?|primeiro|antes) ?(primeiro )?(falar|conversar|ver|consultar|perguntar|combinar|decidir|pedir)( isso| primeiro)? (com|a|ao|aos|as)\b(.{0,30})/);
+  if (!m) return null;
+  const who = m[m.length - 1];
+  for (const [re, label] of FAMILY) if (re.test(who)) return label;
+  return null;
+}
+
 // ---- Pacotes e precos ---------------------------------------------------------
 function priceFor(count: number, months: 1 | 2): number {
   const base = SUPER_NERD_PRICES[Math.min(count, 2) as 1 | 2][months];
@@ -244,6 +266,10 @@ const isAvailable = (s: string) => (AVAILABLE_SUBJECTS as readonly string[]).inc
 // Disciplinas do exame dele (do edital ou das que disse).
 function examList(st: LeizProState): string[] {
   return examSubjects(st.university, st.course) || (st.examSubjects?.length ? st.examSubjects : []);
+}
+// Disciplinas do exame que ja tem conteudo (para o premio do codigo de convite).
+export function examSubjectsFor(st: LeizProState): string[] {
+  return examList(st).filter((s) => isAvailable(s));
 }
 // Disciplinas do exame que ainda estao em producao (28/11: Geografia, Ingles, Frances).
 export function missingExamSubjects(st: LeizProState): string[] {
@@ -379,7 +405,7 @@ function noMoney(st: LeizProState, text: string): Decision {
   // Ja recebeu a despedida do Premio Embaixador e volta a dizer que nao tem: a equipa.
   if (st.step === 'ambassador') return ambassador(st, { intent: 'nao' } as Understanding, text, false);
   if (st.lastKey === 'ambGiveUp') return handoff(st, 'volta a dizer que nao tem condicoes depois do Premio Embaixador: a equipa decide');
-  return say('noMoney', { ...st, snReturn: null }, 'ambassador', 'nao tem condicoes agora: Premio Embaixador como alternativa (Fluxo 5, v31)');
+  return say('noMoney', { ...st, snReturn: null }, 'ambassador', 'nao tem condicoes agora: Premio Super Nerd por mensagem como alternativa (Fluxo 5, v38)');
 }
 
 function ambReason(text: string): TemplateKey | null {
@@ -410,18 +436,14 @@ function ambassador(st: LeizProState, u: Understanding, text: string, isThanks: 
   }
   const yes = (u.intent === 'sim' || /^(vou tentar|vou fazer|posso tentar|consigo sim|da para|claro|vou partilhar|ja partilhei|ja mandei|ya|yah|yes|bora|siga)\b/.test(text)) && !NOT_YES.test(text.replace(/^vou tentar/, ''));
   const no = !yes && (u.intent === 'nao' || u.intent === 'sem_dinheiro' || u.intent === 'nao_sei' || /\b(nao (consigo|da|posso|vou|sei)|impossivel|dificil)\b/.test(text));
-  // Ofereceu a mensagem pronta ("Queres que te mande...?")
-  if ((k === 'ambShy' || k === 'fuAmbNo1') && yes) return say('ambReady', st, 'ambassador', 'quer a mensagem pronta para os colegas');
-  if (k === 'ambReady') {
-    if (no) return ambGiveUp(st, 'mesmo com a mensagem pronta nao consegue');
-    if (yes || isThanks) return wait({ ...st, step: 'followup' }, 'recebeu a mensagem pronta: vai partilhar');
-  }
+  // "A mensagem ja esta pronta. Consegues?" / "Queres que ta mande ja?" -> codigo e mensagem.
+  if ((k === 'ambShy' || k === 'fuAmbNo1') && yes) return giveCode(st, 'quer a mensagem pronta para os colegas');
   if (isThanks && !yes) return wait(st, 'agradeceu: nao e preciso responder');
   if (yes) {
-    if (k && AMB_REASON_KEYS.includes(k) && st.offered?.length && k !== 'ambNoOne' && k !== 'ambShy') {
-      return wait({ ...st, step: 'followup' }, 'vai partilhar o link (ja tem o proximo contacto marcado)');
+    if (st.refCode && k && AMB_REASON_KEYS.includes(k) && st.offered?.length) {
+      return wait({ ...st, step: 'followup' }, 'vai partilhar a mensagem (ja tem o codigo e o proximo contacto marcado)');
     }
-    return say('ambYes', withSlot(st), 'followup', 'consegue partilhar o link: onde fica o botao e proximo contacto');
+    return giveCode(st, 'consegue partilhar: codigo de convite, mensagem pronta e proximo contacto');
   }
   if (no) {
     if (k === 'noMoney' || k === 'fuAmb1') return say('ambNo', st, 'ambassador', 'diz que nao consegue: perguntar o que o impede');
@@ -430,6 +452,17 @@ function ambassador(st: LeizProState, u: Understanding, text: string, isThanks: 
   if (isThanks) return wait(st, 'agradeceu: nao e preciso responder');
   // Depois de "O que te impede?": um motivo que o guia nao tem -> a equipa responde.
   return handoff(st, `Premio Embaixador: resposta que o guia nao cobre ("${text.slice(0, 80)}")`);
+}
+
+// Guia v38: "Boa! Vou mandar-te a mensagem a seguir..." com o codigo, e logo a
+// seguir a mensagem para reencaminhar, com o link. O codigo e o link sao gerados
+// no CRM quando a sugestao e gravada (marcas CODE_MARK / LINK_MARK).
+function giveCode(st: LeizProState, why: string): Decision {
+  const s2 = withSlot(st);
+  const marks = { codigo: st.refCode || CODE_MARK, link: LINK_MARK };
+  const d = say('ambYes', s2, 'followup', why, marks);
+  d.parts = [...d.parts, ...fill(CUR.ambReady, s2, { ...vars(s2), ...marks })];
+  return d;
 }
 
 function ambGiveUp(st: LeizProState, why: string): Decision {
@@ -734,6 +767,19 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     if (u.intent === 'sim' && !u.pkg) return say('askPackage', st, 'pdf_sent', 'respondeu ao follow-up do pacote: com qual vai ficar');
   }
 
+  // "Vou falar com a minha mana" depois dos pacotes (29/11, Efilda: o Gemini leu
+  // "nao percebi" e repetiu a pergunta; "meu pai" tambem caia em sem dinheiro).
+  if (['pdf_sent', 'followup'].includes(st.step)) {
+    const quem = familyConsult(text);
+    if (quem) {
+      const slotOk = st.regua && new Date(st.regua.startAt).getTime() > Date.now() && st.offered?.length;
+      const st2 = slotOk ? st : withSlot(st);
+      const d = say('consultFamily', st2, 'pdf_sent', `vai falar com ${quem} antes de decidir: manter o dia combinado`, { quem });
+      if (!st2.regua || !slotOk) d.next.regua = { startAt: st2.offered![0].iso, sent: 0 };
+      return d;
+    }
+  }
+
   const obj = connAnswer ? null : objection(u, st, text);
   if (obj) return obj;
 
@@ -820,7 +866,9 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
         if (u.intent === 'sim' || isThanks) return wait(st, 'aceitou falar depois: nao e preciso responder', { step: 'followup' });
       }
       // "Posso falar contigo amanha as 18h para me dizeres com qual pacote vais ficar?"
-      if (st.lastKey === 'packagesPdf' && st.regua) {
+      // Tambem depois de a repetir ("nao percebi") ou de "vou falar com a mana".
+      if (st.regua && (st.lastKey === 'packagesPdf' || st.lastKey === 'consultFamily'
+        || (['clarifyPrefix', 'repeatPrefix'].includes(st.lastKey || '') && st.lastQuestion === 'packagesPdf'))) {
         let tc = parseTimeChoice(rawText, st.offered);
         if (tc.kind === 'day_only' && !/\bnao\b/.test(text)) {
           const h = new Date(new Date(st.regua.startAt).getTime() + 2 * 3600_000).getUTCHours(); // hora de Maputo
@@ -1043,6 +1091,8 @@ export function needsSecondOpinion(st: LeizProState, u: Understanding, d: Decisi
   // (Passo 1.5.1), sem Gemini nem aprovacao (29/11: 12 respostas ficaram por
   // aprovar e algumas saltavam passos). So uma pergunta vai ao Gemini.
   if (st.step === 'connection' && d.next.step === 'ask_online' && d.action === 'send_text' && !rawText.includes('?')) return null;
+  // "Vou falar com a minha mana": a regra reconhece a pessoa; sem Gemini.
+  if (d.next.lastKey === 'consultFamily' && !rawText.includes('?')) return null;
   const modelFields = u.modelFields || [];
   if (modelFields.length) return `dados lidos so pelo modelo local (${modelFields.join(', ')})`;
   const words = rawText.trim().split(/\s+/).length;
@@ -2216,7 +2266,26 @@ export async function generateLeizProSuggestion(opts: {
     if (!isTriggerText(first?.content || '') && !isNew) return null;
   }
 
-  let { u, d, so } = await runTurn(state, text, opts.workspaceId, await recentHistory(opts.contactId));
+  // Colega que vem da parte de alguem ("Vim da parte de Ana. (Codigo de convite:
+  // ZN001)"): liga-o ao codigo e a Leiz le a mensagem sem o nome do dono.
+  let ref: { text: string; askWho: boolean; code: string | null } = { text, askWho: false, code: null };
+  try { ref = await handleInboundReferral(opts.workspaceId, opts.contactId, text); } catch (e: any) {
+    console.error('[leizpro] codigo de convite falhou:', e?.message || e);
+  }
+  let { u, d, so } = await runTurn(state, ref.text, opts.workspaceId, await recentHistory(opts.contactId));
+  // Sem codigo (ou com um que nao existe): "Quem te mandou a mensagem?" (guia v38).
+  if (ref.askWho && ['start', 'diagnosis'].includes(state.step) && (d.action === 'send_text' || d.action === 'send_pdf')) {
+    d = { ...d, parts: [...d.parts, ...fill(CUR.referralWho, d.next, vars(d.next))], reason: `${d.reason}; disse que veio da parte de alguem sem um codigo valido: perguntar quem mandou` };
+  }
+  // Premio Super Nerd por mensagem: gera o codigo de convite e o link.
+  if (d.parts.some((p) => p.includes(CODE_MARK) || p.includes(LINK_MARK))) {
+    try {
+      const f = await fillReferralMarks(opts.workspaceId, opts.contactId, d.parts, d.next);
+      if (f) d = { ...d, parts: f.parts, next: { ...d.next, refCode: f.code }, reason: `${d.reason} (codigo ${f.code})` };
+    } catch (e: any) {
+      d = handoff(state, `aceitou partilhar a mensagem, mas o codigo de convite nao foi gerado (${e?.message || e}): gerar e enviar a mao`);
+    }
+  }
 
   // PDF dos pacotes: do catalogo; sem ele, os pacotes em texto.
   let productId: string | null = null;
@@ -2272,6 +2341,13 @@ export async function generateLeizProSuggestion(opts: {
 }
 
 export { LEIZPRO_MODEL, AVAILABLE_SUBJECTS };
+
+// Mensagens do Premio Super Nerd por mensagem enviadas pela pagina Convites
+// (premios e ponto da situacao), com os textos do painel.
+export async function referralMessage(workspaceId: string, key: TemplateKey, name: string | null, v: Record<string, string>): Promise<string[]> {
+  CUR = await loadTexts(workspaceId);
+  return fill(CUR[key], { ...INITIAL_STATE, name }, v);
+}
 
 // ---- Mensagens da equipa (28/11) -------------------------------------------------
 // A equipa escreveu (no telemovel ou no CRM) e a Sherone continua: le as
