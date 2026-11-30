@@ -275,7 +275,8 @@ router.post('/announce', async (req: AuthRequest, res: Response, next) => {
 // Envio da entrega (ficheiro + mensagem + fechar tarefa + follow-up). Usado pelo envio imediato e pelos agendados.
 // Devolve { conflict } se o contacto tem outra tarefa aberta que nao vai ser fechada.
 export async function performDeliver(workspaceId: string, userId: string, body: any, io: any): Promise<any> {
-    const { contactId, subject, typeKey, customTypeLabel, taskToCompleteId, leadId, attachmentUrl, attachmentName, updateTaskId } = body || {};
+    const { contactId, subject, typeKey, customTypeLabel, taskToCompleteId, leadId, attachmentUrl, attachmentName } = body || {};
+    let updateTaskId = body?.updateTaskId;
     console.log('[deliver] recebido', { contactId: !!contactId, subject, taskToCompleteId, updateTaskId, hasAttachment: !!attachmentUrl });
     if (!contactId) throw new AppError('contactId obrigatório', 400);
     if (!subject || typeof subject !== 'string' || !subject.trim()) throw new AppError('Assunto obrigatório', 400);
@@ -304,7 +305,12 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
     // Se o utilizador escolheu "Actualizar existente" no dialog de conflito,
     // reaproveitamos essa tarefa como follow-up (em vez de criar nova).
     const stillOpen = openTasks.filter((t) => t.id !== taskToCompleteId && t.id !== updateTaskId);
-    if (stillOpen.length > 0) {
+    // Envio automatico (agendado ou "quando pagar"): envia na mesma. A tarefa que esta aberta passa a ser o follow-up
+    // (continua a haver uma so tarefa aberta) em vez de o envio falhar.
+    if (stillOpen.length > 0 && body?.autoRun) {
+      if (!updateTaskId) updateTaskId = stillOpen[0].id;
+      console.log('[deliver] envio automatico com tarefa aberta: passa a follow-up', updateTaskId);
+    } else if (stillOpen.length > 0) {
       return { conflict: {
         message: `Este contacto já tem uma tarefa aberta ("${stillOpen[0].title}") que não vai ser fechada. Conclui-a antes.`,
         existingTask: stillOpen[0],
@@ -489,7 +495,8 @@ router.post('/deliver', async (req: AuthRequest, res: Response, next) => {
       if (sched.conflict) return res.status(409).json(sched.conflict);
       return res.status(201).json({ scheduled: sched });
     }
-    const r = await performDeliver(req.user!.workspaceId, req.user!.id, b, req.app.get('io'));
+    // autoRun so vale para os envios automaticos do servidor, nunca vindo do pedido.
+    const r = await performDeliver(req.user!.workspaceId, req.user!.id, { ...b, autoRun: false }, req.app.get('io'));
     if (r.conflict) return res.status(409).json(r.conflict);
     res.status(201).json(r);
   } catch (e) { next(e); }
@@ -601,6 +608,73 @@ router.delete('/scheduled/:id', async (req: AuthRequest, res: Response, next) =>
   } catch (e) { next(e); }
 });
 
+// PATCH /api/auto-task/scheduled/:id -> editar um envio por enviar (quem agendou ou administrador):
+// assunto, tipo, anexo, tarefa a fechar e quando (data/hora ou "quando pagar" com o valor).
+router.patch('/scheduled/:id', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const workspaceId = req.user!.workspaceId;
+    const d = await prisma.scheduledDelivery.findFirst({ where: { id: req.params.id, workspaceId } });
+    if (!d) throw new AppError('Envio agendado não encontrado', 404);
+    if (d.createdById !== req.user!.id && !['OWNER', 'ADMIN'].includes(req.user!.role)) throw new AppError('Só quem agendou (ou um administrador) pode editar', 403);
+    if (d.status !== 'PENDING' || (d.trigger === 'payment' && d.runAt)) throw new AppError('Este envio já não está por enviar', 409);
+    const b = req.body || {};
+    const p: any = { ...(d.payload as any) };
+    if (b.subject !== undefined) {
+      if (typeof b.subject !== 'string' || !b.subject.trim()) throw new AppError('Assunto obrigatório', 400);
+      p.subject = b.subject.trim();
+    }
+    if (b.typeKey !== undefined) p.typeKey = b.typeKey || null;
+    if (b.customTypeLabel !== undefined) p.customTypeLabel = b.customTypeLabel || null;
+    if (b.taskToCompleteId !== undefined) p.taskToCompleteId = b.taskToCompleteId || null;
+    if (b.attachmentUrl !== undefined) {
+      if (b.attachmentUrl && !/^\/uploads\/[^/]+$/.test(String(b.attachmentUrl))) throw new AppError('Anexo inválido', 400);
+      p.attachmentUrl = b.attachmentUrl || null;
+      p.attachmentName = b.attachmentUrl ? (b.attachmentName || 'Anexo') : null;
+    }
+    const data: any = { payload: p };
+    const toPayment = b.onPayment !== undefined ? !!b.onPayment : d.trigger === 'payment';
+    if (toPayment) {
+      if (!p.attachmentUrl) throw new AppError('Anexa o trabalho: é ele que segue quando o estudante pagar.', 400);
+      let studentId = d.studentId, baselinePaid = d.baselinePaid;
+      if (d.trigger !== 'payment' || (b.studentId && b.studentId !== d.studentId)) {
+        const st = await prisma.financeStudent.findFirst({
+          where: { workspaceId, contactId: d.contactId, ...(b.studentId ? { id: String(b.studentId) } : {}) }, select: { id: true, paidAmount: true }, orderBy: { updatedAt: 'desc' },
+        });
+        if (!st) throw new AppError('Este contacto não está ligado a nenhum estudante nas Finanças.', 400);
+        studentId = st.id; baselinePaid = st.paidAmount;
+      }
+      const step = b.paymentStep !== undefined && b.paymentStep !== null && b.paymentStep !== '' ? Number(b.paymentStep) : d.paymentStep ?? (await getConfig(workspaceId)).paymentStep;
+      if (!Number.isFinite(step) || step < 1 || step > 10_000_000) throw new AppError('Valor do pagamento inválido', 400);
+      Object.assign(data, { trigger: 'payment', runAt: null, studentId, baselinePaid, paymentStep: Math.round(step * 100) / 100 });
+    } else {
+      let runAt = d.trigger === 'time' ? d.runAt : null;
+      if (b.scheduleAt !== undefined) runAt = new Date(String(b.scheduleAt));
+      if (!runAt || isNaN(runAt.getTime())) throw new AppError('Data/hora do envio inválida', 400);
+      if (b.scheduleAt !== undefined && runAt.getTime() < Date.now() + 60_000) throw new AppError('Escolhe uma hora no futuro (pelo menos daqui a 1 minuto)', 400);
+      if (runAt.getTime() > Date.now() + MAX_SCHEDULE_DAYS * 86400_000) throw new AppError(`Só se pode agendar até ${MAX_SCHEDULE_DAYS} dias`, 400);
+      Object.assign(data, { trigger: 'time', runAt, studentId: null, baselinePaid: null, paymentStep: null });
+    }
+    // So muda se ainda estiver por enviar (o ciclo de envio pode ter pegado nele entretanto).
+    const r = await prisma.scheduledDelivery.updateMany({ where: { id: d.id, status: 'PENDING', updatedAt: d.updatedAt }, data });
+    if (!r.count) throw new AppError('Este envio mudou entretanto (pode já ter seguido). Abre de novo para ver.', 409);
+    res.json(await prisma.scheduledDelivery.findUnique({ where: { id: d.id } }));
+  } catch (e) { next(e); }
+});
+
+// POST /api/auto-task/scheduled/:id/retry -> um envio que falhou volta a seguir ja (quem agendou ou administrador)
+router.post('/scheduled/:id/retry', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const d = await prisma.scheduledDelivery.findFirst({ where: { id: req.params.id, workspaceId: req.user!.workspaceId } });
+    if (!d) throw new AppError('Envio agendado não encontrado', 404);
+    if (d.createdById !== req.user!.id && !['OWNER', 'ADMIN'].includes(req.user!.role)) throw new AppError('Só quem agendou (ou um administrador) pode enviar de novo', 403);
+    const r = await prisma.scheduledDelivery.updateMany({ where: { id: d.id, status: 'FAILED' }, data: { status: 'PENDING', runAt: new Date(), error: null } });
+    if (!r.count) throw new AppError('Este envio não está falhado', 409);
+    await runScheduledDeliveries();
+    const after = await prisma.scheduledDelivery.findUnique({ where: { id: d.id } });
+    res.json(after);
+  } catch (e) { next(e); }
+});
+
 async function notifyUser(userId: string, title: string, body: string, contactId: string) {
   await prisma.notification.create({ data: { userId, title, body, type: 'scheduled_delivery', link: `/inbox?contactId=${contactId}` } }).catch(() => {});
   const io = (global as any).io;
@@ -626,7 +700,7 @@ export async function runScheduledDeliveries() {
         const file = path.join(__dirname, '../../uploads', path.basename(String(p.attachmentUrl)));
         if (!fs.existsSync(file)) throw new Error('O ficheiro anexado já não está no servidor. Anexa-o de novo e envia.');
       }
-      const r = await performDeliver(d.workspaceId, d.createdById, p, (global as any).io);
+      const r = await performDeliver(d.workspaceId, d.createdById, { ...p, autoRun: true }, (global as any).io);
       if (r.conflict) throw new Error(r.conflict.message);
       await prisma.scheduledDelivery.update({ where: { id: d.id }, data: { status: 'SENT', sentAt: new Date(), error: null } });
       await notifyUser(d.createdById, `Entrega enviada a ${who}`, d.trigger === 'payment'

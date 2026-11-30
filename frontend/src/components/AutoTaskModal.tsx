@@ -58,7 +58,7 @@ interface Props {
 type When = 'now' | 'time' | 'payment';
 type Scheduled = {
   id: string; runAt: string | null; status: string; error: string | null; trigger?: string; paymentStep?: number | null;
-  payload: { subject?: string; attachmentName?: string | null };
+  payload: { subject?: string; attachmentName?: string | null; attachmentUrl?: string | null; typeKey?: string | null; customTypeLabel?: string | null; taskToCompleteId?: string | null };
   student?: { id: string; name: string; code: string; paidSince: number } | null;
 };
 type StudentLink = { id: string; code: string; name: string; paidAmount: number; totalValue: number; contactId?: string | null };
@@ -142,6 +142,31 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
     try { await api.delete(`/auto-task/scheduled/${id}`); toast.success('Envio cancelado'); loadScheduled(); } catch (e: any) { toast.error(e.response?.data?.message || 'Erro'); }
   };
   const scheduling = mode === 'deliver' && scheduleOn;
+  const [retrying, setRetrying] = useState<string | null>(null);
+  // Editar um envio agendado: carrega-o no formulario; o botao principal passa a "Guardar alterações".
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const startEdit = (x: Scheduled) => {
+    const p = x.payload || {};
+    setMode('deliver');
+    const subj = p.subject || '';
+    if (config?.subjects.some((s) => s.label === subj)) setSubjectChoice(subj); else { setSubjectChoice('__outros__'); setCustomSubject(subj); }
+    if (p.typeKey) setTypeKey(p.typeKey);
+    setCustomTypeLabel(p.customTypeLabel || '');
+    setTaskToClose(p.taskToCompleteId || '');
+    setAttachment(p.attachmentUrl ? { url: p.attachmentUrl, name: p.attachmentName || 'Anexo', size: 0 } : null);
+    if (x.trigger === 'payment') { setWhen('payment'); setPaymentStep(String(x.paymentStep || 4500)); }
+    else { setWhen('time'); if (x.runAt) setScheduleAt(localInput(new Date(x.runAt))); }
+    setEditingId(x.id);
+  };
+  const cancelEdit = () => { setEditingId(null); setAttachment(null); setWhen('now'); };
+  const retryScheduled = async (id: string) => {
+    setRetrying(id);
+    try {
+      const { data } = await api.post(`/auto-task/scheduled/${id}/retry`);
+      if (data?.status === 'SENT') { toast.success('Enviado'); onSent(); } else toast.error(data?.error ? `Falhou outra vez: ${data.error}` : 'Não foi possível enviar');
+      loadScheduled();
+    } catch (e: any) { toast.error(e.response?.data?.message || 'Erro'); } finally { setRetrying(null); }
+  };
 
   // Valor efectivo do assunto (dropdown ou custom)
   const effectiveSubject = subjectChoice === '__outros__' ? customSubject.trim() : subjectChoice;
@@ -198,6 +223,32 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
     }
     if (isOthers && !customTypeLabel.trim()) {
       toast.error('Escreve qual é o tipo de trabalho (campo Outros)');
+      return;
+    }
+    if (editingId) {
+      if (when === 'now') { toast.error('Escolhe "Numa data" ou "Quando pagar" (para enviar já, cancela o agendado e envia)'); return; }
+      const eb: any = {
+        subject: subj, typeKey, customTypeLabel: isOthers ? customTypeLabel.trim() : null, taskToCompleteId: taskToClose || null,
+        attachmentUrl: attachment?.url || null, attachmentName: attachment?.name || null, onPayment,
+      };
+      if (onPayment) {
+        if (!linked?.length || !studentId) { toast.error(`Liga ${contactName} a um estudante primeiro`); return; }
+        eb.studentId = studentId;
+        eb.paymentStep = Number(paymentStep.replace(/\s/g, '').replace(',', '.'));
+      } else {
+        const w = new Date(scheduleAt);
+        if (isNaN(w.getTime()) || w.getTime() < Date.now() + 60_000) { toast.error('Escolhe uma data e hora no futuro'); return; }
+        eb.scheduleAt = w.toISOString();
+      }
+      setSending(true);
+      try {
+        await api.patch(`/auto-task/scheduled/${editingId}`, eb);
+        toast.success('Envio agendado actualizado');
+        setEditingId(null);
+        loadScheduled();
+        onSent();
+        onClose();
+      } catch (e: any) { toast.error(e.response?.data?.message || 'Erro a guardar'); } finally { setSending(false); }
       return;
     }
     setSending(true);
@@ -298,7 +349,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
       />
     )}
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3" style={{ background: 'rgba(0,0,0,0.45)' }} onClick={onClose}>
-      <div className="card w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+      <div className="card w-full max-w-lg flex flex-col" style={{ maxHeight: "94vh" }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
           <div>
             <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>Envio com tarefa</h3>
@@ -333,7 +384,12 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="p-4 space-y-3 overflow-y-auto flex-1 min-h-0">
+          {editingId && (
+            <div className="rounded p-2 text-xs flex items-center gap-2" style={{ background: 'var(--primary-light)', color: 'var(--primary)' }}>
+              <Clock size={13} /> A editar um envio agendado. Muda o que precisares e carrega em "Guardar alterações".
+            </div>
+          )}
           <div>
             <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>Assunto</label>
             {config && (
@@ -443,7 +499,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                 <div className="mt-1 flex items-center gap-2 p-2 rounded" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                   <Paperclip size={13} style={{ color: 'var(--primary)' }} />
                   <span className="text-xs flex-1 truncate" style={{ color: 'var(--text-primary)' }}>{attachment.name}</span>
-                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>{(attachment.size / 1024).toFixed(0)} KB</span>
+                  {attachment.size > 0 && <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>{(attachment.size / 1024).toFixed(0)} KB</span>}
                   <button
                     onClick={() => setAttachment(null)}
                     className="p-0.5 rounded hover:bg-red-50"
@@ -555,7 +611,13 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                     {x.status === 'FAILED' && <div style={{ color: '#DC2626' }}>Falhou: {x.error}</div>}
                     {x.status === 'RUNNING' && <div style={{ color: 'var(--text-muted)' }}>A enviar...</div>}
                   </div>
-                  {x.status === 'PENDING' && <button className="underline" style={{ color: '#DC2626' }} onClick={() => cancelScheduled(x.id)}>Cancelar</button>}
+                  {x.status === 'PENDING' && !(x.trigger === 'payment' && x.runAt) && (
+                    editingId === x.id
+                      ? <span className="whitespace-nowrap font-semibold" style={{ color: 'var(--primary)' }}>A editar</span>
+                      : <button className="underline" style={{ color: 'var(--primary)' }} onClick={() => startEdit(x)}>Editar</button>
+                  )}
+                  {x.status === 'PENDING' && editingId !== x.id && <button className="underline" style={{ color: '#DC2626' }} onClick={() => cancelScheduled(x.id)}>Cancelar</button>}
+                  {x.status === 'FAILED' && <button className="underline whitespace-nowrap" style={{ color: 'var(--primary)' }} disabled={retrying === x.id} onClick={() => retryScheduled(x.id)}>{retrying === x.id ? 'A enviar...' : 'Enviar de novo'}</button>}
                 </div>
               ))}
             </div>
@@ -581,13 +643,13 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
         </div>
 
         <div className="px-4 py-3 border-t flex gap-2" style={{ borderColor: 'var(--border)' }}>
-          <button onClick={onClose} className="btn flex-1" style={{ background: 'var(--surface-3)', color: 'var(--text-primary)' }}>
-            Cancelar
+          <button onClick={editingId ? cancelEdit : onClose} className="btn flex-1" style={{ background: 'var(--surface-3)', color: 'var(--text-primary)' }}>
+            {editingId ? 'Não editar' : 'Cancelar'}
           </button>
           <button onClick={send} disabled={sending || (onPayment && !linked?.length)} className="btn btn-primary flex-1 flex items-center justify-center gap-1.5"
             title={onPayment && !linked?.length ? 'Liga primeiro o contacto a um estudante' : undefined}>
             {sending ? <Loader2 size={14} className="animate-spin" /> : onPayment ? <Banknote size={14} /> : scheduling ? <Clock size={14} /> : <Send size={14} />}
-            {sending ? 'A enviar...' : onPayment ? 'Enviar quando pagar' : scheduling ? 'Agendar envio' : 'Enviar e criar tarefa'}
+            {sending ? (editingId ? 'A guardar...' : 'A enviar...') : editingId ? 'Guardar alterações' : onPayment ? 'Enviar quando pagar' : scheduling ? 'Agendar envio' : 'Enviar e criar tarefa'}
           </button>
         </div>
       </div>
