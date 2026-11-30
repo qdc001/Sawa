@@ -765,6 +765,9 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
       return superNerd(st, 'respondeu ao follow-up do pacote com a duracao');
     }
     if (u.intent === 'sim' && !u.pkg) return say('askPackage', st, 'pdf_sent', 'respondeu ao follow-up do pacote: com qual vai ficar');
+    // "Nao e o momento" ao "diz-me so 'agora nao'" (30/11, Nandia): agradecer e
+    // perguntar quando voltar a falar, como na regua; nao propor falar daqui a 2 horas.
+    if (u.intent === 'nao') return say('reguaNotNow', st, 'followup', '"agora nao" ao follow-up do pacote: agradecer e perguntar quando voltar a falar (Fluxo 6)');
   }
 
   // "Vou falar com a minha mana" depois dos pacotes (29/11, Efilda: o Gemini leu
@@ -891,7 +894,8 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
       }
       if (u.intent === 'sim') return say('accountHelp', st, 'account_help', 'vai criar a conta: passo a passo (Passo 1.5.4)');
       if (u.intent === 'sem_dinheiro') return noMoney(st, text);
-      if (u.intent === 'nao') return say('notNow', withSlot(st, /\bhoje\b/.test(text)), 'followup', 'agora nao: capitulo 1 gratis e proximo contacto');
+      // Depois de um "agora nao", o proximo contacto nunca e no mesmo dia.
+      if (u.intent === 'nao') return say('notNow', withSlot(st, true), 'followup', 'agora nao: capitulo 1 gratis e proximo contacto');
       if (u.intent === 'gostou') return say('liked', st, 'pdf_sent', 'gostou: com qual dos pacotes vai ficar (Passo 2.1.1)');
       if (isThanks) return wait(st, 'agradeceu: nao e preciso responder');
       return handoff(st, `resposta depois dos pacotes (intencao ${u.intent}): a equipa acompanha`);
