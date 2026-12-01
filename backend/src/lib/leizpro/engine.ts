@@ -418,7 +418,7 @@ function noMoney(st: LeizProState, text: string): Decision {
 }
 
 function ambReason(text: string): TemplateKey | null {
-  if (/\b(nao conheco ninguem|ninguem que conheco|nao conheco (nenhum|nenhuma)|ninguem (que )?(vai|vao|esta|estao) (fazer|a fazer)|nao tenho (amigos|colegas|ninguem)|sem (amigos|colegas)|(meus|os) (amigos|colegas) (ja )?(nao|entraram|passaram))\b/.test(text)) return 'ambNoOne';
+  if (/\b(nao conheco ninguem|ninguem que conheco|nao conheco (nenhum|nenhuma)|ninguem (que )?(vai|vao|esta|estao) (fazer|a fazer)|nao tenho (amigos|colegas|ninguem)|sem (amigos|colegas)|nao conheco (colegas|amigos|pessoas|muita gente|ninguem)|so conheco (uma|um|1|duas|dois|2) (pessoa|pessoas|colega|colegas|amig\w*)|(meus|os) (amigos|colegas) (ja )?(nao|entraram|passaram))\b/.test(text)) return 'ambNoOne';
   if (/\b(vergonha|envergonhad\w*|timid\w*|nao gosto de (pedir|incomodar|mandar)|e chato (pedir|mandar)|tenho medo de (pedir|mandar))\b/.test(text)) return 'ambShy';
   if (/\b(nao tenho (dados|saldo|megas|credito|internet|net)|sem (dados|saldo|megas|credito|internet|net)|(dados|saldo|megas|credito) (acabaram|acabou|esgotou))\b/.test(text)) return 'ambNoData';
   if (/\b(nao (vao|vai) (entrar|criar|aceitar|querer)|ninguem vai (entrar|criar|aceitar|querer)|vai demorar|demora muito|leva muito tempo|nao acredito|e dificil (juntar|arranjar|conseguir) (5|cinco))\b/.test(text)) return 'ambSlow';
@@ -610,6 +610,19 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
   const emojiAnswer = st.step === 'connection' && u.intent === 'vazio' && /\p{Extended_Pictographic}/u.test(rawText);
   if (u.intent === 'vazio' && st.step !== 'start' && !emojiAnswer) return wait(st, 'mensagem sem texto (so pontuacao): nao responder');
 
+  // "Tenho uma questao" (sem a dizer): pede a duvida, sem mudar de etapa (varredura 01/12).
+  if (st.step !== 'start' && !/\?/.test(rawText) && words.length <= 10
+      && /\b(tenho|tinha|queria fazer|posso fazer) (so )?(uma|umas|1) (questao|questoes|pergunta|perguntas|duvida|duvidas)\b/.test(text)) {
+    const d = say('askDoubt', st, st.step, 'diz que tem uma duvida: pede a duvida');
+    d.next = { ...d.next, lastKey: st.lastKey, lastQuestion: st.lastQuestion };
+    return d;
+  }
+  // So um cumprimento a meio da conversa ("Oi, boa tarde!"): cumprimenta e pergunta em que ajudar.
+  if (st.step !== 'start' && /^(oi+|ola+|ola sherone|bom dia|boa tarde|boa noite)( sherone| mana| senhora)?\W*$/.test(text.replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(oi|ola) (bom dia|boa tarde|boa noite)$/, '$2'))) {
+    const d = say('greetBack', st, st.step, 'so cumprimentou: pergunta em que pode ajudar');
+    d.next = { ...d.next, lastKey: st.lastKey, lastQuestion: st.lastQuestion };
+    return d;
+  }
   // Pede uma chamada: a Sherone nao liga, a equipa decide.
   if (st.step !== 'start' && /\b(me (liga|ligue|ligar)|(pode|podes|podem) (me )?ligar|liga(-| )me|ligue(-| )me|fazer uma chamada|uma ligacao|por chamada)\b/.test(text)) {
     return handoff(st, `pede uma chamada ("${rawText.trim().slice(0, 80)}")`);
@@ -723,7 +736,7 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
   }
   if (st.step === 'paying' && u.intent === 'sem_dinheiro' && !payDate) return noMoney(st, text);
   if (st.step === 'paying' && u.intent !== 'ja_pagou' && u.intent !== 'nao_abriu'
-      && (u.intent === 'sem_dinheiro' || payDate || /\bainda nao\b/.test(text))) {
+      && (u.intent === 'sem_dinheiro' || payDate || /\bainda nao\b/.test(text) || /^ainda\W*$/.test(text))) {
     // Guia v32: 1.o follow-up no dia que ele disse, a tarde; sem dia concreto, regras dos tiques.
     const day = payDayAt(text, new Date());
     // Sem dia concreto: 3 dias (simulacao de 01/12: "Ainda nao!" recebia o mesmo
@@ -888,6 +901,11 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
 
     case 'ask_commitment':
       if (u.intent === 'sim') return sendPackages(st, 'comprometido: envio dos pacotes (Passo 1.5.3)');
+      // "Darei o meu melhor", "muito comprometido", "me comprometo" (varredura de 01/12).
+      if (/\b((darei|vou dar|quero dar|dou|irei dar) (o )?(meu )?melhor|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*)\b/.test(text)
+        && !/\b(nao (estou|vou|consigo|sei)|duvida\w*|talvez)\b/.test(text)) {
+        return sendPackages(st, 'comprometido (frase longa): envio dos pacotes (Passo 1.5.3)');
+      }
       if (u.intent === 'nao') return say('hesitant', withSlot(st, true), 'pdf_sent', 'resposta hesitante ao compromisso: capitulo 1 sem conta e proximo contacto');
       return repeatOrHandoff(st, `resposta vaga ao compromisso (intencao ${u.intent})`);
 
@@ -898,7 +916,7 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
       }
       // "Posso falar contigo amanha as 18h para me dizeres com qual pacote vais ficar?"
       // Tambem depois de a repetir ("nao percebi") ou de "vou falar com a mana".
-      if (st.regua && (st.lastKey === 'packagesPdf' || st.lastKey === 'consultFamily'
+      if (st.regua && (st.lastKey === 'packagesPdf' || st.lastKey === 'consultFamily' || st.lastKey === 'otherTime'
         || (['clarifyPrefix', 'repeatPrefix'].includes(st.lastKey || '') && st.lastQuestion === 'packagesPdf'))) {
         let tc = parseTimeChoice(rawText, st.offered);
         if (tc.kind === 'day_only' && !/\bnao\b/.test(text)) {
@@ -912,10 +930,21 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
           return wait(st, `combinou outro dia/hora para dizer o pacote (${label}): a regua conta a partir dai`,
             { regua: { startAt: tc.at.toISOString(), sent: 0 }, offered: [{ iso: tc.at.toISOString(), label }] });
         }
+        // "Pode ser agora" / "mesmo agora": quer decidir ja -> com qual dos pacotes.
+        if (/\b(agora|ja mesmo|agora mesmo|mesmo agora)\b/.test(text) && !/\b(nao|agora nao)\b/.test(text) && !/\?/.test(rawText)) {
+          return say('askPackage', st, 'pdf_sent', 'quer falar ja ("pode ser agora"): com qual dos pacotes vai ficar');
+        }
+        // A hora proposta nao da ("9h e muito puxado"): pergunta que horas lhe dao jeito.
+        if ((tc.kind !== 'slot' || tc.at.toISOString() === st.regua.startAt) && st.lastKey !== 'otherTime' && timeInDispute(fill(CUR.packagesPdf, st, vars(st)).join(' '), rawText)
+          && /\b(puxad\w*|cedo|tarde|nao (da|posso|consigo|vou conseguir)|dificil|complicad\w*|ocupad\w*|trabalho|aulas?)\b/.test(text)) {
+          const d = say('otherTime', st, 'pdf_sent', 'a hora combinada nao da jeito: pergunta a hora');
+          d.next = { ...d.next, lastQuestion: 'packagesPdf' };
+          return d;
+        }
         // So uma confirmacao curta ("sim", "ok, combinado") e "aceitou o dia". Perguntas,
         // escolhas ("quero apenas Historia") e "ja decidi" seguem para resposta (auditoria 01/12).
         const shortConfirm = !/\?/.test(rawText) && words.length <= 6 && !u.subjects.length
-          && !/\b(decid\w*|escolh\w*|fico|ficar|quero|pacote|pag\w*|quanto|valor)\b/.test(text);
+          && !/\b(decid\w*|escolh\w*|fico|ficar|quero|pacote|pag\w*|quanto|valor|questao|pergunta|duvida\w*)\b/.test(text);
         if ((u.intent === 'sim' || isThanks || tc.kind === 'slot') && shortConfirm) return wait(st, 'aceitou o dia combinado: a regua de follow-up conta a partir dai');
         if (u.intent === 'sim' && /\b(decid\w*|ja sei)\b/.test(text)) return say('askPackage', st, 'pdf_sent', 'diz que ja decidiu: com qual dos pacotes vai ficar');
       }
@@ -924,6 +953,10 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
         const reguaYes = u.intent === 'sim' || (/^(ja|ja sim|sim ja|sim|continua|continuar|quero continuar|vamos|bora)\W*$/.test(text) || /^(sim,? )?(ja )?decid\w*/.test(text));
         if (reguaYes && !NOT_YES.test(text.replace(/^ja\b/, '')) && st.lastKey !== 'askPackage') return say('askPackage', st, 'pdf_sent', 'respondeu a regua: com qual dos pacotes vai ficar');
         if (u.intent === 'sem_dinheiro') return noMoney(st, text);
+        // "Ainda nao (decidi)", "ainda pensando": ainda a decidir, nao e "agora nao".
+        if (/^(ainda (nao|n)( decidi| escolhi)?|nao decidi|ainda (estou a |to a |tou a )?pens\w*|ainda a pensar|ainda estou a decidir)\W*$/.test(text)) {
+          return say('stillDeciding', st, 'pdf_sent', 'ainda a decidir o pacote: pergunta se ficou alguma duvida');
+        }
         if (u.intent === 'nao') return say('reguaNotNow', st, 'followup', '"agora nao" na regua: agradecer e perguntar quando voltar a falar (Fluxo 6)');
         if (isThanks) return wait(st, 'agradeceu: nao e preciso responder');
       }
@@ -934,6 +967,13 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
         return say('askPackage', st, 'pdf_sent', '"sim" depois dos pacotes: com qual dos pacotes vai ficar');
       }
       if (u.intent === 'sem_dinheiro') return noMoney(st, text);
+      // "Nao consegui aderir ao link", "nao esta a aceitar entrar": problema de acesso.
+      // So com negacao e sem falar de dinheiro ("irei entrar" e "vou abrir" nao sao problemas).
+      if ((/\b(nao|n)\b[^.?!]{0,30}\b(consig\w*|consegui\w*|aceit\w*|abre|abriu|abrir|entra|entrar|carreg\w*|acess\w*|aced\w*|aderir|funciona)\b/.test(text)
+          || /^(nao|n) consegui\W*$/.test(text))
+        && !/\b(dinheiro|valor|pagar|pagamento|condic\w*|massa)\b/.test(text)) {
+        return say(/\b(link|site|abrir|abre|carreg\w*)\b/.test(text) ? 'linkProblem' : 'accessProblem', st, 'pdf_sent', 'problema de acesso ao capitulo 1');
+      }
       // Depois de um "agora nao", o proximo contacto nunca e no mesmo dia.
       if (u.intent === 'nao') return say('notNow', withSlot(st, true), 'followup', 'agora nao: capitulo 1 gratis e proximo contacto');
       if (u.intent === 'gostou') return say('liked', st, 'pdf_sent', 'gostou: com qual dos pacotes vai ficar (Passo 2.1.1)');
@@ -1233,6 +1273,14 @@ function guideFacts(): string {
 
 // Verificacao da resposta escrita: so factos do guia, curta e a voltar a etapa.
 const PROMISES = ['prestac', 'parcel', 'desconto', 'promoc', 'reembols', 'garanti', 'devolv', 'oferta', 'mukuru', 'transferencia internacional'];
+// A pergunta da etapa propoe uma hora e o estudante esta a falar da hora
+// ("9h e muito puxado para mim"): nao se volta a propor a mesma hora.
+function timeInDispute(question: string, raw: string): boolean {
+  return /(hoje|amanh[aã]|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo).{0,12}\b\d{1,2}h/i.test(question)
+    && !/^\W*(oi|ol[aá]|bom dia|boa tarde|boa noite)\W*$/i.test(raw.trim())
+    && /\b\d{1,2}\s*(h|horas)\b|\bhora|\bcedo\b|mais tarde|\b(à|a|de) tarde\b|puxad|n[aã]o (d[aá]|posso|consigo)/i.test(raw);
+}
+
 export function checkImprovised(parts: string[], facts: string, context = ''): string | null {
   if (!parts.length || parts.length > 3) return 'tem de ter 1 a 3 mensagens';
   if (parts.some((p) => p.length > 450) || parts.join(' ').length > 900) return 'texto demasiado longo';
@@ -1360,8 +1408,17 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
         }
         return { d: handoff(st, `a supervisora (Gemini) escreveu uma resposta que nao passou na verificacao (${bad}): ${so.motive || 'sem motivo'}`), so };
       }
-      // Sempre a voltar a etapa: se a resposta nao acaba numa pergunta, junta a da etapa.
-      if (!parts[parts.length - 1].includes('?') && stepQuestion && !parts.includes(stepQuestion)) parts.push(stepQuestion);
+      // Partes que so repetem a nossa mensagem anterior saem (01/12, Enoqueta: o Gemini
+      // copiou "Caso tenhas alguma duvida... Ve com calma..." da mensagem dos pacotes).
+      {
+        const ours = history.filter((l) => l.startsWith('Zona Nerd:')).map((l) => flat(l));
+        const kept = parts.filter((p) => { const f = flat(p).slice(0, 60); return f.length < 25 || !ours.some((l) => l.includes(f)); });
+        if (kept.length) parts.splice(0, parts.length, ...kept);
+      }
+      // So volta a pergunta da etapa se a resposta nao tiver nenhuma pergunta (01/12:
+      // "Que horas seriam melhores?" levou colado "Posso falar contigo amanha as 9h?").
+      if (!parts.some((p) => p.includes('?')) && stepQuestion && !parts.includes(stepQuestion)
+        && !timeInDispute(stepQuestion, rawText)) parts.push(stepQuestion);
       so.improvised = parts;
       return {
         d: {

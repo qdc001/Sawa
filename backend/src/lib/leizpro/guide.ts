@@ -173,6 +173,14 @@ export const T = {
   reguaContact1: [
     'Olá, [NOME]! 😊\n\nPara quem vai fazer {curso}, uma das opções de preparação é o {pacote}, que inclui {disciplinas}, com duração de {duracao}. É uma forma de organizar o estudo e avançar gradualmente pelos conteúdos. Em {disciplina}, por exemplo, já podes chegar ao capítulo 3.\n\nLembrei-me de ti. Já decidiste com qual pacote vais ficar?',
   ],
+  // Na regua: "ainda nao decidi" (nao e "agora nao")
+  stillDeciding: ['Sem problema, [NOME]! 😊 Ficou alguma dúvida sobre os pacotes que eu possa esclarecer?'],
+  // "Tenho uma questao" sem a dizer
+  askDoubt: ['Claro, [NOME]! 😊 Diz-me, qual é a tua dúvida?'],
+  // So um cumprimento a meio da conversa
+  greetBack: ['Olá, [NOME]! 😊 Diz-me, em que te posso ajudar?'],
+  // A hora proposta nao da jeito ("9h e muito puxado para mim", 01/12)
+  otherTime: ['Sem problema, [NOME]! 😊 A que horas te dá mais jeito?'],
   // Contacto 1 quando o curso nao esta nos editais e nao sabemos as disciplinas
   // (auditoria 01/12: sem isto a regua nao saia e o lead ficava parado).
   reguaContact1Generic: [

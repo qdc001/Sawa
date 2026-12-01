@@ -144,6 +144,48 @@ async function main() {
     ok(i < 0 || !/^(Olá|Ola|Boa|Prazer|Óptimo|Certo|Combinado)\b/.test(d2.parts[i + 1] || ''), 'aviso de disciplina em producao nunca antes da saudacao', d2.parts.join(' / '));
   }
 
+  {
+    // 01/12, Enoqueta: "9h e sera muito puxado para mim" -> pergunta a hora; depois "as 15h" -> combinado.
+    const nine = new Date(Date.now() + 20 * 3600_000); nine.setUTCHours(7, 0, 0, 0);
+    if (nine.getTime() < Date.now()) nine.setUTCDate(nine.getUTCDate() + 1);
+    const st: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'packagesPdf', lastQuestion: 'packagesPdf',
+      regua: { startAt: nine.toISOString(), sent: 0 }, offered: [{ iso: nine.toISOString(), label: 'amanhã às 9h' }] };
+    const d = (await runTurn(st, '9h é será muito puxado para mim')).d;
+    ok(d.next.lastKey === 'otherTime' && !/9h/.test(d.parts.join(' ')), '"9h e muito puxado" -> pergunta a hora (sem voltar a propor as 9h)', d.parts.join(' / '));
+    const d2 = (await runTurn(d.next, 'Às 15h')).d;
+    ok(d2.action === 'wait' && !!d2.next.regua && new Date(d2.next.regua.startAt).getUTCHours() === 13, '"As 15h" -> contacto combinado para as 15h', `${d2.reason} ${d2.next.regua?.startAt}`);
+  }
+
+  console.log('\n== Varredura de objeccoes (01/12, respostas reais) ==');
+  {
+    const t9 = new Date(Date.now() + 20 * 3600_000); t9.setUTCHours(7, 0, 0, 0); if (t9.getTime() < Date.now()) t9.setUTCDate(t9.getUTCDate() + 1);
+    const PDF: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'packagesPdf', lastQuestion: 'packagesPdf', regua: { startAt: t9.toISOString(), sent: 0 }, offered: [{ iso: t9.toISOString(), label: 'amanhã às 9h' }] };
+    const LIKED: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'liked', lastQuestion: 'liked' };
+    const REG: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'reguaContact1', lastQuestion: 'reguaContact1', regua: { startAt: new Date(Date.now() - 86_400_000).toISOString(), sent: 1 } };
+    const COMMIT: LeizProState = { ...B, step: 'ask_commitment', lastKey: 'vaccineCommitment', lastQuestion: 'vaccineCommitment' };
+    const PAY: LeizProState = { ...B, step: 'paying', lastKey: 'payFollowup', lastQuestion: 'payFollowup', pkg: 'Pacote B (390 MZN)', payFollow: { at: new Date().toISOString(), sent: true } };
+    const AMB: LeizProState = { ...B, step: 'ambassador', lastKey: 'ambNo', lastQuestion: 'ambNo' };
+    const cases: [LeizProState, string, (d: any) => boolean, string][] = [
+      [PDF, 'Percebi, mas tenho uma questão.', (d) => /pede a duvida/.test(d.reason) && /qual é a tua dúvida/.test(d.parts.join(' ')), 'pede a duvida (nao "aceitou o dia")'],
+      [PDF, 'Oi, Boa tarde!', (d) => /so cumprimentou/.test(d.reason) && /em que te posso ajudar/.test(d.parts.join(' ')), 'so cumprimento: "em que te posso ajudar?" (nao "a tarde")'],
+      [PDF, 'Mesmo agora, pode ser!', (d) => d.next.lastKey === 'askPackage', '"mesmo agora" -> com qual dos pacotes'],
+      [PDF, 'Sim, mas às 20h', (d) => d.action === 'wait', '"sim, mas as 20h" -> remarca'],
+      [LIKED, 'Não consegui aderir ao link.', (d) => d.next.lastKey === 'linkProblem', 'problema no link (nao "agora nao")'],
+      [LIKED, 'Não está aceitar entrar', (d) => d.next.lastKey === 'accessProblem', 'nao consegue entrar (nao "agora nao")'],
+      [LIKED, 'Queria matemática infelizmente agora n tenho o dinheiro assim q conseguir irei entrar', (d) => !['accessProblem', 'linkProblem'].includes(d.next.lastKey), 'falta de dinheiro nao e problema de acesso'],
+      [LIKED, 'Vou abrir e depois digo', (d) => d.action === 'wait', '"vou abrir e depois digo" -> espera'],
+      [REG, 'Ainda nao decidi', (d) => d.next.lastKey === 'stillDeciding', 'ainda a decidir (nao "agora nao")'],
+      [COMMIT, 'Darei o meu melhor', (d) => d.next.step === 'pdf_sent', '"darei o meu melhor" -> pacotes'],
+      [COMMIT, 'Estou em dúvidas se vou ou não', (d) => d.next.step !== 'pdf_sent', '"estou em duvidas" nao e um sim'],
+      [PAY, 'Ainda', (d) => d.next.lastKey === 'payLater', '"Ainda" a "conseguiste pagar?" -> combinado, sem pagamento'],
+      [AMB, 'Só conheço uma pessoa', (d) => d.next.lastKey === 'ambNoOne', '"so conheco uma pessoa" -> resposta do guia'],
+    ];
+    for (const [st, msg, test, label] of cases) {
+      const d = (await runTurn(st, msg)).d;
+      ok(test(d), `"${msg}": ${label}`, `${d.action} ${d.next.lastKey} ${d.reason}`);
+    }
+  }
+
   console.log('\n== Audio ==');
   {
     const st: LeizProState = { ...B, step: 'connection', lastKey: 'connection', lastQuestion: 'connection' };

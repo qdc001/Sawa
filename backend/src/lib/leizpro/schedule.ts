@@ -62,7 +62,8 @@ export type TimeChoice =
 
 // Le a escolha do estudante, depois de lhe propormos `offered`.
 export function parseTimeChoice(text: string, offered: Slot[] | null, now = new Date()): TimeChoice {
-  const t = norm(text).replace(/\s+/g, ' ').trim();
+  // "Boa tarde" / "bom dia" / "boa noite" sao cumprimentos, nao a parte do dia (01/12).
+  const t = norm(text).replace(/\b(boa tarde|bom dia|boa noite)\b/g, ' ').replace(/\s+/g, ' ').trim();
   const n = toLocal(now);
 
   // "a primeira", "a segunda", "pode ser" / "sim" -> a primeira proposta

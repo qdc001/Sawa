@@ -261,11 +261,13 @@ add('pdf', 'safe', ['Vou analisar', 'Estou ocupado', 'Estou cansado', 'Quantos d
 // =============================================================================
 // 8. Regua 1 ("ja decidiste com qual pacote?")
 // =============================================================================
+// Varredura de 01/12: "ainda nao (decidi)" a "ja decidiste?" e ainda a decidir, nao "agora nao".
+add('regua1', 'key:stillDeciding', ['Ainda não', 'Ainda nao decidi', 'Não decidi', 'Ainda pensando']);
 add('regua1', 'key:askPackage|paymentChannels', ['Sim', 'Sim, já decidi', 'Já', 'Já decidi sim', 'Sim já', 'Yes', 'Claro']);
 add('regua1', 'key:paymentChannels', ['O pacote D', 'Quero o B', 'Pacote A por favor', 'Vou ficar com o D', 'Escolhi o C', 'Prefiro o D', 'Fico no B', 'D', 'quero o D mana']);
 add('regua1', 'money', [
   'Estou falido', 'Agora não', 'Ainda não tenho dinheiro', 'Só no mês que vem', 'Estou sem condições', 'Tou liso', 'Estou falido mano', 'Tou sem massa',
-  'Ainda não, estou apertado', 'Não tenho condições agora', 'Ainda não', 'Não', 'Só no fim do mês', 'Quando receber o salário', 'Os meus pais ainda não deram',
+  'Ainda não, estou apertado', 'Não tenho condições agora', 'Não', 'Só no fim do mês', 'Quando receber o salário', 'Os meus pais ainda não deram',
 ]);
 add('regua1', 'safe', [
   'Qual é o melhor para mim?', 'Ainda estou a pensar', 'Não sei qual escolher', 'Quanto é o C?', 'Isto é burla?', 'Desisti', 'Estou ocupado',
