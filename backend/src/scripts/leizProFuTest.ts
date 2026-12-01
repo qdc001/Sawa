@@ -89,6 +89,8 @@ ok(hm(nextSendTime(M(24, 20, 30))) === '25/8h00', 'depois das 20h passa para o d
 console.log('\n== Textos dos follow-ups ==');
 const B: LeizProState = { ...INITIAL_STATE, name: 'Elton Macamo', university: 'UEM', course: 'Medicina' };
 const STAGE_STATES: Record<FuStage, LeizProState> = {
+  greet: { ...INITIAL_STATE, step: 'diagnosis', lastKey: 'greeting', lastQuestion: 'greeting' },
+  checkin: { ...B, step: 'followup', lastKey: 'notNow', lastQuestion: 'notNow', offered: [{ iso: new Date().toISOString(), label: 'amanhã às 9h' }] },
   course: { ...INITIAL_STATE, step: 'diagnosis', name: 'Elton', university: 'UEM', lastKey: 'askCourse', lastQuestion: 'askCourse' },
   connection: { ...B, step: 'connection', lastKey: 'connection', lastQuestion: 'connection' },
   online: { ...B, step: 'ask_online', lastKey: 'vaccineOnline', lastQuestion: 'vaccineOnline' },
@@ -110,7 +112,7 @@ for (const [stage, st0] of Object.entries(STAGE_STATES) as Array<[FuStage, LeizP
     const all = t.parts.join('\n');
     ok(!hasPlaceholders(t.parts) && !/\[[A-Z]|\{|undefined|null|, ,|Para ,/.test(all), `${stage} ${i + 1}.o (${t.key}): sem campos por preencher`, all.slice(0, 140));
     ok(!/^Bom dia/.test(t.parts[0]), `${stage} ${i + 1}.o: sem "Bom dia" a tarde/noite`, t.parts[0].slice(0, 40));
-    ok(/Elton/.test(all), `${stage} ${i + 1}.o: usa o nome`);
+    if (stage !== 'greet') ok(/Elton/.test(all), `${stage} ${i + 1}.o: usa o nome`);
     ok(!/viste a minha mensagem|aguardo o teu retorno/i.test(all), `${stage} ${i + 1}.o: nunca "viste a minha mensagem?"`);
     ok(t.next.fu?.n === i + 1 && t.next.step === st0.step, `${stage} ${i + 1}.o: conta ${i + 1} e fica na etapa`);
     st = t.next;
@@ -144,7 +146,7 @@ for (const [stage, st0] of Object.entries(STAGE_STATES) as Array<[FuStage, LeizP
 ok(fuStageOf({ ...B, step: 'pdf_sent', lastKey: 'packagesPdf', lastQuestion: 'packagesPdf', regua: { startAt: new Date().toISOString(), sent: 0 } }) === null, 'pacotes com a regua a correr: a regua (Fluxo 6) e nao os follow-ups por etapa');
 ok(fuStageOf({ ...STAGE_STATES.pay, payFollow: { at: new Date().toISOString(), sent: true, skip: true } }) === null, 'disse quando paga: sem follow-up de pagamento');
 ok(fuStageOf({ ...B, step: 'handoff' }) === null, 'passou a equipa: sem follow-ups');
-ok(fuStageOf({ ...INITIAL_STATE, step: 'diagnosis', lastKey: 'greeting', lastQuestion: 'greeting' }) === null, 'saudacao (antes do curso): sem follow-up');
+ok(fuStageOf({ ...INITIAL_STATE, step: 'diagnosis', lastKey: 'greeting', lastQuestion: 'greeting' }) === 'greet', 'saudacao sem resposta: follow-up da etapa 1.1/1.2 (auditoria 01/12)');
 
 // ---- Guia v32: dia que disse que paga ------------------------------------------
 {

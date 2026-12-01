@@ -24,7 +24,7 @@
 
 import prisma from '../prisma';
 import {
-  isLeizProWorkspace, loadState, reguaDue, accessTurn, loadTextsFor, generateLeizProFollowup, generateLeizProStageFollowup, fuStageOf, withContactLock, cleanupPendingReguaWithoutContext,
+  isLeizProWorkspace, loadState, reguaDue, accessTurn, loadTextsFor, generateLeizProFollowup, generateLeizProStageFollowup, fuStageOf, withContactLock, cleanupPendingReguaWithoutContext, remindStaleHandoffs, lastOutFitsStage,
   teamTookOver, teamWroteAfterState, absorbTeamMessages, lastIsOutbound,
 } from './engine';
 import { decisionSlot, parseTimeChoice, slotLabel } from './schedule';
@@ -341,6 +341,7 @@ export async function runLeizProFollowups(io: any): Promise<void> {
     await cleanupPendingReguaWithoutContext().catch((e) => console.error('[leizpro] limpeza da regua falhou:', e?.message || e));
     await startAccessFromWelcome().catch((e) => console.error('[leizpro] boas-vindas falhou:', e?.message || e));
     await discardStalePending().catch((e) => console.error('[leizpro] limpeza de pendentes falhou:', e?.message || e));
+    await remindStaleHandoffs().catch((e) => console.error('[leizpro] lembrete de passagens falhou:', e?.message || e));
 
     // Candidatos: contactos com sugestoes da Leiz Pro nos ultimos 25 dias (a
     // Reactivacao sai 16 dias depois do ultimo follow-up).
@@ -362,6 +363,12 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           disabledBy.set(r.workspaceId, Array.isArray(ws?.aiSalesDisabledConversationIds) ? ws!.aiSalesDisabledConversationIds as string[] : []);
         }
         if (disabledBy.get(r.workspaceId)!.includes(r.contactId)) continue;
+        // Numeros da propria Zona Nerd (titular dos canais de pagamento): nunca follow-ups.
+        {
+          const ct = await prisma.contact.findUnique({ where: { id: r.contactId }, select: { phone: true, whatsapp: true } });
+          const num = `${ct?.phone || ''} ${ct?.whatsapp || ''}`.replace(/\D/g, ' ');
+          if (/(871443442|858395481)\b/.test(num)) continue;
+        }
         const st = await loadState(r.workspaceId, r.contactId);
         // Tarefas da regua (cria as que faltam a quem ja estava na regua).
         if (st.regua && st.step === 'pdf_sent') {
@@ -376,7 +383,21 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           select: { direction: true, createdAt: true },
         });
         // O estudante escreveu e ainda nao lhe respondemos: nao e follow-up.
-        if (last?.direction !== 'OUTBOUND') continue;
+        // Excepto quando a Sherone decidiu nao responder ("Sim" / "Ok" ao dia
+        // combinado): sem isto a regua nunca saia a quem so confirmou (30/11).
+        if (last && last.direction !== 'OUTBOUND') {
+          // Uma pergunta do estudante sem resposta nunca leva um follow-up por cima
+          // (simulacao de 01/12: "como e feito o pagamento?" ficou sem resposta).
+          const lastIn = await prisma.message.findFirst({
+            where: { contactId: r.contactId, direction: 'INBOUND', isInternal: false }, orderBy: { createdAt: 'desc' }, select: { content: true },
+          });
+          if (/\?/.test(lastIn?.content || '')) continue;
+          const handled = await prisma.aiSalesSuggestion.findFirst({
+            where: { contactId: r.contactId, modelUsed: { startsWith: 'leizpro' }, action: 'wait', status: 'APPROVED', createdAt: { gte: last.createdAt } },
+            select: { id: true },
+          });
+          if (!handled) continue;
+        }
 
         // A equipa escreveu por ultimo (28/11): passados 5 minutos, a Sherone le
         // as mensagens dela (passo e dia combinado) e os follow-ups continuam.
@@ -420,6 +441,15 @@ export async function runLeizProFollowups(io: any): Promise<void> {
 
         const due = reguaDue(st);
         if (!due || due.getTime() > Date.now()) continue;
+        {
+          // A regua so continua se a nossa ultima mensagem for dos pacotes ou da regua
+          // (a equipa perguntou outra coisa e esta a espera: simulacao de 01/12).
+          const lo = await prisma.message.findFirst({
+            where: { contactId: r.contactId, direction: 'OUTBOUND', isInternal: false, NOT: { status: 'FAILED' } },
+            orderBy: { createdAt: 'desc' }, select: { content: true, type: true },
+          });
+          if (lo && lo.type !== 'DOCUMENT' && !lastOutFitsStage('package', lo.content || '')) continue;
+        }
 
         // Ha uma mensagem da Sherone por aprovar: esperar pela equipa.
         const pending = await prisma.aiSalesSuggestion.findFirst({

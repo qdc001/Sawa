@@ -95,6 +95,10 @@ export async function syncPayTask(workspaceId: string, contactId: string, st: Le
       return;
     }
     const tag = `[${PAY_MARK} ${active.at}]`;
+    // Outro dia de pagamento combinado: a tarefa do dia antigo sai (30/11 ficavam
+    // duas abertas e o CRM nao deixava mexer em nenhuma).
+    const stale = existing.filter((x) => x.status !== 'COMPLETED' && !x.description?.includes(tag)).map((x) => x.id);
+    if (stale.length) await prisma.task.deleteMany({ where: { id: { in: stale } } });
     const t = existing.find((x) => x.description?.includes(tag));
     const { paySentAt } = await import('./pipeline');
     const sent = await paySentAt(contactId);

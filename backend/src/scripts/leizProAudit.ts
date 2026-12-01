@@ -1,0 +1,148 @@
+// Testes das correcoes da auditoria de 01/12/2026 (486 conversas reais).
+// Cada caso e um erro visto nas conversas; nao pode voltar a acontecer.
+//
+// Uso: OLLAMA_URL=http://127.0.0.1:1 DATABASE_URL=postgresql://x:y@localhost:5432/z \
+//      npx ts-node --transpile-only src/scripts/leizProAudit.ts
+
+import { runTurn, reguaTurn, checkImprovised, fuStageOf, INITIAL_STATE, type LeizProState } from '../lib/leizpro/engine';
+import { proposeSlots } from '../lib/leizpro/schedule';
+import { understand, recommendPackage } from '../lib/leizpro/understand';
+import { splitForTemplate } from '../lib/metaCloud';
+
+let fails = 0;
+let total = 0;
+function ok(cond: boolean, label: string, extra = '') {
+  total += 1;
+  if (!cond) fails += 1;
+  console.log(`${cond ? 'OK   ' : 'FALHA'} ${label}${!cond && extra ? `\n      -> ${extra}` : ''}`);
+}
+
+const B: LeizProState = { ...INITIAL_STATE, name: 'Ana', university: 'UEM', course: 'Direito' };
+const AT = new Date(Date.now() + 6 * 3600_000).toISOString();
+const AFTER_PDF: LeizProState = {
+  ...B, step: 'pdf_sent', lastKey: 'packagesPdf', lastQuestion: 'packagesPdf',
+  regua: { startAt: AT, sent: 0 },
+  offered: [{ iso: AT, label: 'hoje às 18h' }],
+};
+const M = (h: number, min = 0) => new Date(Date.UTC(2026, 11, 1, h - 2, min)); // hora de Maputo
+
+async function main() {
+  console.log('== Proximo contacto (sem dinheiro / hesitante) ==');
+  {
+    const [a] = proposeSlots(M(11, 10));
+    const h = new Date(a.iso).getUTCHours() + 2;
+    ok(h - 11 >= 4 || !a.label.startsWith('hoje'), 'proposta de contacto nunca daqui a 1-2 horas', a.label);
+    const [b] = proposeSlots(M(11, 10), true);
+    ok(b.label.startsWith('amanhã'), 'notToday: sempre amanha', b.label);
+  }
+  for (const msg of ['consigo sim', 'Vou tentar']) {
+    const st: LeizProState = { ...B, step: 'ambassador', lastKey: 'noMoney', lastQuestion: 'noMoney' };
+    const r = await runTurn(st, msg);
+    const txt = r.d.parts.join(' ');
+    ok(!/\bhoje às\b/.test(txt), `sem dinheiro -> "${msg}": contacto nao e hoje`, txt.slice(0, 200));
+  }
+
+  console.log('\n== Depois dos pacotes ==');
+  {
+    const r = await runTurn(AFTER_PDF, 'Quero apenas História');
+    ok(r.d.action !== 'wait', '"Quero apenas Historia" nao e "aceitou o dia"', r.d.reason);
+    const r2 = await runTurn(AFTER_PDF, 'Sim, já decidi');
+    ok(r2.d.next.lastKey === 'askPackage', '"Sim, ja decidi" -> com qual pacote', r2.d.reason);
+    const r3 = await runTurn(AFTER_PDF, 'Sim');
+    ok(r3.d.action === 'wait', '"Sim" ao dia combinado -> espera', r3.d.reason);
+    const st4: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'liked', lastQuestion: 'liked' };
+    const r4 = await runTurn(st4, 'Está bem');
+    ok(r4.d.next.step !== 'account_help', '"Esta bem" depois dos pacotes nao e "criar a conta"', r4.d.reason);
+  }
+
+  console.log('\n== Preco e escolha do pacote ==');
+  for (const q of ['Quantos meticais?', 'Quanto cobras?', 'E quanto?', 'Como é feito o pagamento?']) {
+    const u = await understand(q, '', null as any, [], { skipModel: true } as any);
+    ok(['pergunta_preco', 'quer_pagar'].includes(u.intent), `"${q}" e pergunta de preco/pagamento`, u.intent);
+  }
+  for (const [q, pkg] of [['vou ficar com b', 'B'], ['Vou ficar com o de 390', 'B'], ['quero o de 570', 'D']] as const) {
+    const u = await understand(q, '', null as any, [], { skipModel: true } as any);
+    ok(u.pkg === pkg, `"${q}" -> Pacote ${pkg}`, String(u.pkg));
+  }
+  {
+    const r = recommendPackage(2, 1);
+    ok(r.total === 390 && r.pkg === 'B', 'recommendPackage usa a tabela actual (B = 390)', JSON.stringify(r));
+    const st: LeizProState = { ...AFTER_PDF, lastKey: 'liked', lastQuestion: 'liked' };
+    const d = (await runTurn(st, 'Quero o pacote B')).d;
+    ok(/390 MZN/.test(d.parts.join(' ')), 'canais de pagamento com o pacote e o valor', d.parts[0]);
+  }
+  {
+    const st: LeizProState = { ...B, step: 'diagnosis', lastKey: 'priceFirst', lastQuestion: 'askCourse' };
+    const d = (await runTurn(st, 'Paga-se?')).d;
+    ok(!/^Sim\b/.test(d.parts[0] || ''), '"Paga-se?" nao recebe "Sim! ... e gratis"', d.parts[0]);
+  }
+
+  console.log('\n== Sim longo e compromisso ==');
+  for (const msg of ['Claro que estou mesmo comprometido', 'Garanto que darei o meu melhor', 'Estou disposto a estudar com seriedade', '100%']) {
+    const st: LeizProState = { ...B, step: 'ask_commitment', lastKey: 'vaccineCommitment', lastQuestion: 'vaccineCommitment' };
+    const d = (await runTurn(st, msg)).d;
+    ok(d.next.step === 'pdf_sent', `"${msg}" -> envia os pacotes`, d.reason);
+  }
+  {
+    const st: LeizProState = { ...B, step: 'ask_online', lastKey: 'vaccineOnline', lastQuestion: 'vaccineOnline' };
+    const d = (await runTurn(st, 'Não sei')).d;
+    ok(d.next.lastKey !== 'presencial', '"Nao sei" ao online nao recebe o texto do presencial', d.reason);
+  }
+
+  console.log('\n== Nomes ==');
+  for (const [txt, want] of [['Ana, UEM', 'Ana'], ['Lurdes 😊', 'Lurdes']] as const) {
+    const u = await understand(txt, '', 'name' as any, [], { skipModel: true } as any);
+    ok(u.name === want, `"${txt}" -> nome ${want}`, String(u.name));
+  }
+  for (const txt of ['Sofala', 'Cidade', 'Ul-enfermagem', 'Geografia']) {
+    const u = await understand(txt, '', 'name' as any, [], { skipModel: true } as any);
+    ok(!u.name, `"${txt}" nao e um nome`, String(u.name));
+  }
+  ok(splitForTemplate('Conseguiste ver?', 'Manuel_Znerd')[0] === 'tudo bem?', 'modelo da Meta sem nome do perfil "Manuel_Znerd"');
+  ok(splitForTemplate('Conseguiste ver?', 'ameliacossa757')[0] === 'tudo bem?', 'modelo da Meta sem nome do perfil "ameliacossa757"');
+
+  console.log('\n== Verificacao da resposta escrita pelo Gemini ==');
+  ok(checkImprovised(['Combinado! Falamos amanhã às 18h.'], 'factos', 'amanha as 18h') === null, 'aceita a hora dita na conversa (18h)');
+  ok(checkImprovised(['O Pacote D custa 999 MZN.'], 'Pacote D 570 MZN') !== null, 'recusa um preco inventado');
+
+  console.log('\n== Regua e follow-ups ==');
+  {
+    const st: LeizProState = { ...B, course: 'Ensino de Coisas Raras', university: 'UniX', step: 'pdf_sent', regua: { startAt: new Date().toISOString(), sent: 0 } };
+    const t = reguaTurn(st);
+    ok(t.parts.length > 0 && !/\{|\[/.test(t.parts.join(' ')), 'regua sem curso nos editais: sai o contacto 1 generico', t.parts.join(' / '));
+    ok(!/estive a ajudar/i.test(t.parts.join(' ')), 'regua sem estudante inventada');
+  }
+  ok(fuStageOf({ ...INITIAL_STATE, step: 'diagnosis', lastKey: 'greeting', lastQuestion: 'greeting' }) === 'greet', 'sem resposta a saudacao: ha follow-up');
+
+  ok(fuStageOf({ ...B, step: 'pdf_sent', regua: null, lastKey: null, lastQuestion: null }) === 'package', 'devolvida depois dos pacotes sem regua: tem follow-up');
+  ok(fuStageOf({ ...B, step: 'pdf_sent', regua: { startAt: new Date().toISOString(), sent: 3 }, lastKey: 'reguaFarewell', lastQuestion: 'reguaFarewell' }) === null, 'depois da despedida da regua: nada mais');
+  ok(fuStageOf({ ...B, step: 'followup', lastKey: 'notNow', lastQuestion: 'notNow', offered: [{ iso: new Date().toISOString(), label: 'amanhã às 9h' }] }) === 'checkin', '"agora nao" com dia combinado: o contacto acontece (como esta a correr o capitulo 1)');
+  {
+    const st: LeizProState = { ...B, step: 'pdf_sent', regua: { startAt: new Date().toISOString(), sent: 0 }, course: 'Línguas', examSubjects: ['Inglês', 'Português'] };
+    ok(!/Inglês/.test(reguaTurn(st).parts.join(' ')), 'regua nao propoe Ingles (em producao)');
+  }
+  {
+    const st: LeizProState = { ...B, step: 'sn_choice', lastKey: 'superNerdAsk', lastQuestion: 'superNerdAsk' };
+    const q = (await runTurn(st, 'hmm')).d;
+    const last = q.parts[q.parts.length - 1] || 'x';
+    const hist = [`Zona Nerd: ${last}`, 'Estudante: hmm', `Zona Nerd: ${last}`, 'Estudante: hmm'];
+    const d = (await runTurn(st, 'hmm', undefined, hist)).d;
+    ok(q.action !== 'send_text' || d.action === 'handoff', 'nunca a mesma pergunta pela 3.a vez', d.reason);
+  }
+  {
+    const u = await understand('Quero testar antes', '', null as any, [], { skipModel: true } as any);
+    ok(u.intent === 'gratis', '"Quero testar antes" -> capitulo 1 gratis (nao os canais de pagamento)', u.intent);
+  }
+
+  console.log('\n== Audio ==');
+  {
+    const st: LeizProState = { ...B, step: 'connection', lastKey: 'connection', lastQuestion: 'connection' };
+    const d = (await runTurn(st, '[AUDIO]')).d;
+    ok(d.action === 'send_text' && d.next.lastKey === 'nonText', 'audio: pede logo para escrever', d.reason);
+  }
+
+  console.log(`\n==== ${total} verificacoes · ${fails} falhas`);
+  if (fails) process.exitCode = 1;
+}
+
+main().catch((e) => { console.error(e); process.exitCode = 1; });

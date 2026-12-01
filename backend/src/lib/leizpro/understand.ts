@@ -7,7 +7,7 @@
 //    mensagem (o modelo pequeno por vezes inventa nomes como "Estudante").
 //    Disciplinas, universidades conhecidas e datas sao lidas por codigo.
 
-import { AVAILABLE_SUBJECTS } from './guide';
+import { AVAILABLE_SUBJECTS, SUPER_NERD_PRICES } from './guide';
 
 export type Intent =
   | 'saudacao' | 'da_dados' | 'pergunta_preco' | 'acha_caro' | 'sem_dinheiro'
@@ -60,7 +60,7 @@ const RULES: Array<[Intent, RegExp]> = [
   // "Estou a conversar com IA ou com uma pessoa?": a equipa decide a resposta.
   ['e_ia', /\b(ia|inteligencia artificial|robo|robot|bot|chatbot|uma pessoa|pessoa real|humano|maquina)\b.*\?|\b(es|e|sao) (uma )?(ia|robo|bot|maquina)\b/],
   // "Afinal nao e mahala?", "tem taxas?": a resposta do guia e a conta gratis.
-  ['gratis', /\b(e gratis|e gratuito|gratuit[oa]|de graca|mahala|nao e gratis|sem pagar nada|tem (taxa|taxas|custos?)|tem que pagar|e preciso pagar|paga-se)\b/],
+  ['gratis', /\b(e gratis|e gratuito|gratuit[oa]|de graca|mahala|nao e gratis|sem pagar nada|tem (taxa|taxas|custos?)|tem que pagar|e preciso pagar|paga-se|(quero|queria|posso|gostava de) (testar|experimentar|ver como e)( antes| primeiro)?|testar antes|experimentar antes)\b/],
   // "E necessario?", "para que?": explicar porque perguntamos.
   ['porque_pergunta', /^(e )?(mesmo )?necessario\b|\b(pra|para) que (e|serve|precisas|queres|precisa)\b|\bporque (perguntas|queres saber|precisas de saber)\b/],
   // v26 -------------------------------------------------------------------
@@ -86,7 +86,7 @@ const RULES: Array<[Intent, RegExp]> = [
   ['problema_acesso', /\b(criar (a )?conta|pede conta|nao consigo (entrar|aceder|acessar|criar)|volta ao inicio|nao entra)\b/],
   ['instalar_app', /\b(instal|apk|play ?store|baixar a app|descarregar a app|onde (baixo|tiro) a app)/],
   ['vidas', /\bvidas?\b/],
-  ['sem_dinheiro', /\b(falid[oa]|(estou|tou|to) (lis[oa]|tes[oa]|a zero|duro|dura|apertad[oa]|sem (dinheiro|massa|guita|nada))|sem massa|sem guita|nao tenho nada|nao tenho (dinheiro|condic\w*|esse valor|o valor|como pagar|massa)|sem condic\w*|sem dinheiro|mal de bolso|bolso (vazio|furado|seco)|(estou|tou|to) sem (cash|kumbu|bolso)|nao posso pagar)\b/],
+  ['sem_dinheiro', /\b(falid[oa]|(estou|tou|to) (lis[oa]|tes[oa]|a zero|duro|dura|apertad[oa]|sem (dinheiro|massa|guita|nada))|sem massa|sem guita|nao tenho nada|nao tenho (dinheiro|condic\w*|esse valor|o valor|como pagar|massa)|sem condic\w*|sem dinheiro|mal de bolso|bolso (vazio|furado|seco)|(estou|tou|to) sem (cash|kumbu|bolso|taco|guito|mola|bufunfa|kwacha)|sem taco|sem guito|nao tenho (taco|guito|mola|cash|kumbu)|nao (posso|consigo) pagar( agora)?|(nao|sem) (tenho )?possibilidades?( financeiras?)?|dificuldades? financeir\w*|situacao financeira)\b/],
   // "Mes que vem", "o meu pai" so contam como falta de dinheiro quando a mensagem
   // fala de pagar (24/11: "os exames sao no proximo mes" levou ao Premio).
   ['sem_dinheiro', /^(?=[\s\S]*\b(pag\w*|dinheiro|valor|mensalidade|activ\w*|ativ\w*|pacote)\b)[\s\S]*\b((mes|semana) que vem|proximo mes|fim do mes|meu pai|minha mae|meus pais)\b/],
@@ -105,18 +105,18 @@ const RULES: Array<[Intent, RegExp]> = [
   // ("garantir um 15 valores" nao e perguntar se vai passar)
   ['vai_passar', /\b(vou passar|vou conseguir (passar|entrar|admitir)|vai dar para (eu )?(passar|entrar)|garantem|garante que|garantia de (entrar|admiss|passar))/],
   ['muito_basico', /\b(muito basico|ja sei (tudo|isso)|facil demais)\b/],
-  ['quer_pagar', /\b(como (faco para |posso |devo )?(pagar|activar|ativar)|quero (activar|ativar)|vou pagar|onde pago|numero (do|de|para) (m-?pesa|e-?mola)|pagar agora)\b/],
+  ['quer_pagar', /\b(como (e (feito|que se faz) o pagamento|se paga|pago|faco o pagamento)|como (faco para |posso |devo )?(pagar|activar|ativar)|quero (activar|ativar)|vou pagar|onde pago|numero (do|de|para) (m-?pesa|e-?mola)|pagar agora)\b/],
   // "Quero o pacote D", "vou ficar com o B", "fico com o A"
-  ['escolhe_pacote', /\bpacote\s*[abcd]\b|^(o|quero o|fico com o|vou ficar com o|escolho o|escolhi o|prefiro o|vou com o|vou no|fico no|vou querer o|pode ser o)\s*[abcd]\W*$/],
+  ['escolhe_pacote', /\bpacote\s*[abcd]\b|^(o|quero( o)?|fico com( o)?|vou ficar com( o)?|escolho( o)?|escolhi( o)?|prefiro( o)?|vou com( o)?|vou no|fico no|vou querer( o)?|pode ser( o)?)\s*[abcd]\W*$|\b(vou ficar|fico|quero|escolho|vou querer|pode ser) (com )?(o )?(de )?(270|390|430|570)\b/],
   ['super_nerd', /\b(super ?nerd|premium|plano pago|pacote|pacotes|mensalidade)\b/],
   // ("garantir um 15 valores" e uma nota, nao o preco: so "os valores"/"o valor")
-  ['pergunta_preco', /\b(quanto (custa|e|fica|sai|pago)|preco|precos|(os|quais (sao )?os|saber os|ver os) valores|o valor (e|do|da|de|a pagar)|qual (e )?o valor|a mensalidade)\b/],
+  ['pergunta_preco', /\b(quanto (custa|custam|e|fica|ficam|sai|pago|cobra|cobras|cobram|devo pagar|tenho (de|que) pagar|vou pagar|e preciso|e o valor|e que custa)|quantos meticais|quanto meticais|preco|precos|(os|quais (sao )?os|saber os|ver os) valores|o valor (e|do|da|de|a pagar|para)|qual (e )?o valor|a mensalidade|e quanto|custa quanto|fica quanto|sai quanto|e caro\?)\b/],
   ['nao_sei', /\b(nao sei|nao tenho certeza|ainda nao sei|nao faco ideia|nao lembro)\b/],
   // Perguntas sobre o conteudo ("tem videos de fisica?"): vao para a equipa.
   ['duvida', /^(tem|ha|existe|existem|quantos|quantas|quais|qual|como|o que|e possivel|da para|posso)\b.*\?\s*$/],
 ];
 
-const YES = /^(si+m+|xim|s|claro|estou|sim estou|com certeza|ok|okay|pode ser|bora|yes|isso|consigo|posso|pode|manda|quero|aceito|combinado|certo|tou|to|estou pronto|estou pronta|sim sim|esta bem|ta bem|beleza|fixe|perfeito|entendido|percebi|percebido)\b/;
+const YES = /^(si+m+|xim|s|claro|garanto|prometo|com toda a certeza|absolutamente|sem duvida|estou dispost[oa]|estou comprometid[oa]|estou mesmo|estou sim|tou sim|to sim|vamos|vamos nessa|conta comigo|afirmativo|positivo|de certeza|ss|sss|estou|sim estou|com certeza|ok|okay|pode ser|bora|yes|isso|consigo|posso|pode|manda|quero|aceito|combinado|certo|tou|to|estou pronto|estou pronta|sim sim|esta bem|ta bem|beleza|fixe|perfeito|entendido|percebi|percebido)\b/;
 // "Estou ocupado", "tou cansado", "estou sem condicoes": comecam como um sim ("estou") mas nao sao.
 export const NOT_YES = /\b(nao|nem|falid\w*|lis[oa]|tes[oa]|dinheiro|massa|condic\w*|ocupad\w*|doente|cansad\w*|dificil|depois|mais tarde|zero|duro|apertad\w*|sem tempo|sem (dinheiro|massa|condic\w*)|fora|viajar|a trabalhar|no trabalho|na escola|nas aulas|em aula\w*|na aula|a estudar|na rua|a conduzir|a pensar|a ver|a decidir|a analisar|indecis\w*|ligar|liga|ligue|chamada|hospital|internad\w*|luto|faleceu|morreu|funeral|acidente|desist\w*|cancelar|parar|desmotivad\w*|desanimad\w*|(na|em|com|tenho|ainda tenho) (duvida|duvidas)|se (tiver|der|calhar|puder)|foto\w*|respond\w*|(estou|tou|to) mal|mal de bolso|bolso|stress\w*)\b/;
 const NO = /^(nao|n|ainda nao|agora nao|talvez|depende|vou tentar|vou pensar|vou ver|vou analisar|deixa(-me)? ver|deixa me ver|mais ou menos|nem por isso|acho que nao)\b/;
@@ -318,9 +318,13 @@ function findSnCount(text: string, namedSubjects: number): number | null {
 // "Quero o pacote D", "o B", "fico com o pacote a"
 function findPkg(text: string): 'A' | 'B' | 'C' | 'D' | null {
   const t = norm(text).trim();
-  const m = t.match(/\bpacote\s*([abcd])\b/) || t.match(/^(?:o|quero o|fico com o|vou ficar com o|escolho o|escolhi o|prefiro o|vou com o|vou no|fico no|vou querer o|pode ser o)\s*([abcd])(?:\s+(?:mana|mano|por favor|pf|chefe|sff))?\W*$/)
+  const m = t.match(/\bpacote\s*([abcd])\b/) || t.match(/^(?:o|quero(?: o)?|fico com(?: o)?|vou ficar com(?: o)?|escolho(?: o)?|escolhi(?: o)?|prefiro(?: o)?|vou com(?: o)?|vou no|fico no|vou querer(?: o)?|pode ser(?: o)?)\s*([abcd])(?:\s+(?:mana|mano|por favor|pf|chefe|sff))?\W*$/)
     || t.match(/^([bcd])\W*$/);
-  return m ? (m[1].toUpperCase() as 'A' | 'B' | 'C' | 'D') : null;
+  if (m) return m[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+  // Pelo valor ("vou ficar com o de 390"): so os valores da tabela actual do guia.
+  const v = t.match(/\b(vou ficar|fico|quero|escolho|vou querer|pode ser) (com )?(o )?(de )?(270|390|430|570)\b/);
+  if (v) return ({ '270': 'A', '390': 'B', '430': 'C', '570': 'D' } as const)[v[5] as '270' | '390' | '430' | '570'];
+  return null;
 }
 
 function findSnMonths(text: string): 1 | 2 | null {
@@ -338,6 +342,16 @@ const BAD_NAMES = new Set([
   'kkk', 'kkkk', 'haha', 'hehe', 'oii', 'ola', 'oie', 'certo', 'beleza', 'blz', 'pois', 'entao', 'nada', 'tempo',
   'claro', 'pode', 'yes', 'yeah', 'okay', 'perfeito', 'combinado', 'nome', 'chamo', 'meu', 'pre', 'universitario',
 ]);
+// So para o nome (a lista acima tambem filtra respostas de curso e universidade).
+const NOT_A_NAME = new Set([
+  // Auditoria 01/12: lugares, disciplinas e cursos lidos como nome ("Boa, Cidade!", "Olá, Sofala!", "Certo, Francês.").
+  'cidade', 'sofala', 'maputo', 'matola', 'beira', 'nampula', 'quelimane', 'tete', 'chimoio', 'pemba', 'lichinga', 'xai', 'inhambane',
+  'gaza', 'manica', 'zambezia', 'niassa', 'cabo', 'coimbra', 'lisboa', 'mocambique', 'provincia', 'distrito', 'bairro',
+  'matematica', 'fisica', 'quimica', 'biologia', 'portugues', 'historia', 'geografia', 'filosofia', 'frances', 'ingles', 'desenho',
+  'direito', 'engenharia', 'economia', 'gestao', 'contabilidade', 'enfermagem', 'psicologia', 'jornalismo', 'nutricao', 'informatica',
+  'laboratorio', 'educacao', 'ensino', 'licenciatura', 'curso', 'professor', 'professora', 'ul', 'ifp', 'isp', 'up', 'universidade',
+  'exame', 'exames', 'admissao', 'estudar', 'aluno', 'aluna', 'mana', 'mano', 'senhor', 'senhora', 'dona', 'doutor', 'dr',
+]);
 
 export function titleCase(v: string): string {
   return v.split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
@@ -347,8 +361,14 @@ export function validName(v: string | null | undefined): string | null {
   if (!v) return null;
   const words = v.trim().split(/\s+/).slice(0, 3);
   if (!words.length || words.some((w) => !/^[A-Za-zÀ-ÿ'-]{2,}$/.test(w))) return null;
-  if (BAD_NAMES.has(norm(words[0]))) return null;
-  return titleCase(words.join(' '));
+  // "Ul-enfermagem", "Sofala", "Cidade" (auditoria 01/12): a primeira palavra nao
+  // pode ser curso, lugar ou disciplina; as seguintes, se forem, ficam de fora.
+  const isBad = (x: string) => BAD_NAMES.has(x) || NOT_A_NAME.has(x);
+  const bad = (w: string) => isBad(norm(w)) || norm(w).split(/[-']/).some(isBad);
+  if (bad(words[0])) return null;
+  const keep: string[] = [];
+  for (const w of words) { if (bad(w)) break; keep.push(w); }
+  return titleCase(keep.join(' '));
 }
 
 // "chamo-me Elton", "meu nome e Ana Mussa", "sou o Carlos", ou so "Elton" sozinho
@@ -519,10 +539,19 @@ export async function understand(text: string, expecting: string, slot: Slot = n
       }
     }
   }
+  // "Ana, UEM" / "Carlos da UP" (nome e universidade juntos): o que sobra sem a
+  // universidade e o nome (antes "Direito", a resposta seguinte, ficava como nome).
+  if (!out.name && slot === 'name' && out.university && !/\?/.test(text)) {
+    const rest = text.split(/[,\n]|\b(?:da|do|na|no|em|de|para|pra)\b/i)
+      .map((x) => x.trim().replace(/[.!😊🙂]+$/u, '')).filter((x) => x && !findUniversity(x));
+    if (rest.length && /^[A-Za-zÀ-ÿ'-]+(\s+[A-Za-zÀ-ÿ'-]+)?$/.test(rest[0]) && !findSubjects(rest[0]).subjects.length) {
+      out.name = validName(rest[0]);
+    }
+  }
   // Nome sozinho numa resposta ao pedido de nome ("Elton", "Ana Mussa").
   if (!out.name && slot === 'name') {
-    const bare = text.trim().replace(/[.!😊🙂]+$/u, '');
-    if (/^[A-Za-zÀ-ÿ'-]+(\s+[A-Za-zÀ-ÿ'-]+)?$/.test(bare) && !findUniversity(bare) && !findSubjects(bare).subjects.length) {
+    const bare = text.trim().replace(/[\s.!\p{Extended_Pictographic}\u{FE0F}]+$/u, '').trim();
+    if (/^[A-Za-zÀ-ÿ'-]+(\s+[A-Za-zÀ-ÿ'-]+){0,2}$/.test(bare) && !findUniversity(bare) && !findSubjects(bare).subjects.length) {
       out.name = validName(bare);
     }
   }
@@ -568,18 +597,15 @@ export function monthsUntil(examMonth: number, now = new Date()): number {
 }
 
 export function recommendPackage(nSubjects: number, months: number | null): { pkg: 'A' | 'B' | 'C' | 'D'; text: string; total: number } {
+  // Tabela unica do guia (SUPER_NERD_PRICES): A 270, B 390, C 430, D 570.
+  // Auditoria 01/12: aqui ainda estava a tabela antiga (B 670, A 390, C/D por mes).
   const two = nSubjects >= 2;
-  if (months === null || months <= 2) {
-    return two
-      ? { pkg: 'B', total: 670, text: '📚 Para o teu caso, recomendo o *Pacote B*: as 2 disciplinas, com 2 meses de acesso.\n\n*670 MZN*, uma só vez.' }
-      : { pkg: 'A', total: 390, text: '📘 Para o teu caso, recomendo o *Pacote A*: 1 disciplina, com 2 meses de acesso.\n\n*390 MZN*, uma só vez.' };
-  }
-  const perMonth = two ? 360 : 180;
-  const total = perMonth * months;
-  const fmt = String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); // 1080 -> "1 080", como no guia
-  return two
-    ? { pkg: 'D', total, text: `🏆 Para o teu caso, recomendo o *Pacote D*: as 2 disciplinas com acesso até ao exame.\n\nFaltam ${months} meses: *${months} meses = ${fmt} MZN*.` }
-    : { pkg: 'C', total, text: `🎯 Para o teu caso, recomendo o *Pacote C*: 1 disciplina com acesso até ao exame.\n\nFaltam ${months} meses: *${months} meses = ${fmt} MZN*.` };
+  const m: 1 | 2 = months !== null && months <= 1 ? 1 : 2;
+  const total = SUPER_NERD_PRICES[two ? 2 : 1][m];
+  const pkg = two ? (m === 1 ? 'B' : 'D') : (m === 1 ? 'A' : 'C');
+  const what = two ? 'as 2 disciplinas' : '1 disciplina';
+  const dur = m === 1 ? '1 mês' : '2 meses';
+  return { pkg, total, text: `Para o teu caso, recomendo o *Pacote ${pkg}*: ${what}, com ${dur} de acesso.\n\n*${total} MZN*, uma só vez.` };
 }
 
 // "Biologia e Quimica", "Historia e portugues": mensagem que e so uma lista de

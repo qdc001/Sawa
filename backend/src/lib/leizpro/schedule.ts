@@ -30,11 +30,12 @@ export function slotLabel(at: Date, now = new Date()): string {
   return `${day} às ${hh}`;
 }
 
-// Duas propostas: a hora livre mais proxima hoje (pelo menos 1h a frente) e
-// amanha a mesma hora; se hoje ja nao da, amanha as 9h e as 18h.
+// Duas propostas para o proximo contacto: hoje so se faltarem pelo menos 4
+// horas (01/12: "podemos falar as 13h?" uma hora depois de "nao tenho dinheiro"
+// nao fazia sentido), e amanha a mesma hora; senao amanha as 9h e as 18h.
 export function proposeSlots(now = new Date(), notToday = false): [Slot, Slot] {
   const n = toLocal(now);
-  let h = n.getUTCHours() + (n.getUTCMinutes() > 0 ? 2 : 1);
+  let h = n.getUTCHours() + (n.getUTCMinutes() > 0 ? 5 : 4);
   const lastStart = CALL_HOURS.to - 1; // ultima chamada comeca as 19h
   const y = n.getUTCFullYear(), m = n.getUTCMonth(), d = n.getUTCDate();
   let first: Date;
@@ -74,7 +75,8 @@ export function parseTimeChoice(text: string, offered: Slot[] | null, now = new 
   let dayOffset: number | null = null;
   if (/\bdepois de amanha\b/.test(t)) dayOffset = 2;
   else if (/\bamanha\b/.test(t)) dayOffset = 1;
-  else if (/\bhoje\b|\bagora\b|\bja\b/.test(t)) dayOffset = 0;
+  // "Ja" so conta como hoje sozinho ("ja", "ja ja"): "ja decidi" nao e uma hora.
+  else if (/\bhoje\b|\bagora\b|^(ja|ja ja|pode ser ja)\W*$/.test(t)) dayOffset = 0;
   else {
     const wd = [/\bdomingo\b/, /\bsegunda\b/, /\bterca\b/, /\bquarta\b/, /\bquinta\b/, /\bsexta\b/, /\bsabado\b/]
       .findIndex((re) => re.test(t));

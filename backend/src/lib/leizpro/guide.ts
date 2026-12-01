@@ -63,7 +63,7 @@ export const T = {
     'Para te orientar melhor, diz-me só o teu nome e a universidade a que te vais candidatar. 😊',
   ],
   askNameOnly: [
-    'Obrigado! 😊',
+    'Obrigada! 😊',
     'E qual é o teu nome?',
   ],
   askUniOnly: [
@@ -100,8 +100,8 @@ export const T = {
   // Passo 1.5.2 (a pergunta vai na mesma mensagem do texto longo: numa conversa
   // real o estudante respondeu a meio do envio e a pergunta ainda nao tinha chegado)
   vaccineCommitment: [
-    'Certo, [NOME]. 😊\n\nAntes de avançarmos, deixa-me ser sincero contigo.',
-    'Na Zona Nerd exigimos compromisso. Quem entra tem de estar disposto a estudar com seriedade e a dedicar algumas horas por dia à tua admissão. Quem não estiver disposto a dar o máximo, infelizmente, não reúne condições para fazer parte da Zona Nerd.\n\nPor isso, a minha pergunta é: estás mesmo comprometido(a) a dar o teu melhor? 💪',
+    'Certo, [NOME]. 😊\n\nAntes de avançarmos, deixa-me ser sincera contigo.',
+    'Na Zona Nerd exigimos compromisso. Quem entra tem de estar disposto a estudar com seriedade e a dedicar algumas horas por dia à tua admissão. Quem não estiver disposto a dar o máximo, infelizmente, não reúne condições para fazer parte da Zona Nerd.\n\nPor isso, a minha pergunta é: vais mesmo dar o teu melhor? 💪',
   ],
   // Passo 1.5.3 (envio dos pacotes). <<PDF>> e o PDF dos pacotes. O fecho marca
   // o dia combinado: a regua de follow-up (Fluxo 6) conta a partir dai.
@@ -170,6 +170,11 @@ export const T = {
   reguaContact1: [
     'Olá, [NOME]! 😊\n\nPara quem vai fazer {curso}, uma das opções de preparação é o {pacote}, que inclui {disciplinas}, com duração de {duracao}. É uma forma de organizar o estudo e avançar gradualmente pelos conteúdos. Em {disciplina}, por exemplo, já podes chegar ao capítulo 3.\n\nLembrei-me de ti. Já decidiste com qual pacote vais ficar?',
   ],
+  // Contacto 1 quando o curso nao esta nos editais e nao sabemos as disciplinas
+  // (auditoria 01/12: sem isto a regua nao saia e o lead ficava parado).
+  reguaContact1Generic: [
+    'Olá, [NOME]! 😊\n\nJá viste os pacotes com calma? Já decidiste com qual pacote vais ficar?',
+  ],
   // Etapa 3.2, 1.o follow-up (recebeu os canais e nao mandou o comprovativo).
   payFollowup: [
     'Olá, [NOME]! 😊 Conseguiste fazer o pagamento? Se tiveres alguma dificuldade com o M-Pesa ou o e-Mola, diz-me.',
@@ -193,6 +198,14 @@ export const T = {
   // O agendador escolhe a hora pelos tiques do WhatsApp (fuTiming.ts). O 3.o
   // fecha a etapa; depois vem a Reactivacao.
   // Etapa 1.3: nao disse o curso
+  // Contacto combinado depois de "agora nao", de hesitar ou da conta criada
+  fuCheckIn1: ['Olá, [NOME]! 😊 Como está a correr o capítulo 1? Diz-me o que achaste.'],
+  fuCheckIn2: ['[NOME], se tiveres alguma dúvida no capítulo 1 ou quiseres saber mais sobre os pacotes, estou aqui. 😊 Conseguiste estudar um pouco?'],
+  fuCheckIn3: ['Olá, [NOME]. Vou deixar-te à vontade. 😊 O capítulo 1 continua grátis e, quando quiseres continuar, é só me escreveres.'],
+  // Etapa 1.1/1.2: nao respondeu a saudacao ou nao deu o nome/universidade
+  fuGreet1: ['Olá! 😊 Ainda queres saber como fazer parte da Zona Nerd? Diz-me só o teu nome e o curso que queres fazer, que eu explico-te por onde começar.'],
+  fuGreet2: ['Olá! O capítulo 1 de todas as disciplinas é grátis na Zona Nerd, com vídeos, resumos e perguntas tipo exame. 😊 Para te mostrar por onde começar, diz-me só o teu nome e o curso que queres fazer.'],
+  fuGreet3: ['Olá! Vou deixar-te à vontade. 😊 Quando quiseres começar a preparar o exame, escreve-me o teu nome e o curso e continuamos daí.'],
   fuCourse1: ['Olá, [NOME]! 😊 Para te orientar bem, só me falta saber: que curso queres fazer na {universidade}?'],
   fuCourse2: ['Bom dia, [NOME]! Ainda estás a preparar o exame da {universidade}? Diz-me só o curso, que eu digo-te por onde começar.'],
   fuCourse3: ['Olá, [NOME]. Vou deixar-te à vontade. 😊 Quando quiseres retomar, diz-me o curso e continuamos daí.'],
@@ -205,9 +218,9 @@ export const T = {
   fuOnline2: ['Bom dia, [NOME]! Uma pergunta rápida: preferes estudar pelo telemóvel ou pelo computador?'],
   fuOnline3: [`Olá, [NOME]. Vou deixar-te à vontade. 😊 O capítulo 1 de todas as disciplinas é grátis em ${SITE}, se quiseres ver como é.`],
   // Etapa 1.5.2: nao respondeu ao compromisso
-  fuCommit1: ['Olá, [NOME]! 😊 Responde só com "sim" ou "não": estás pronto(a) para dar o teu melhor na preparação?'],
+  fuCommit1: ['Olá, [NOME]! 😊 Responde só com "sim" ou "não": vais dar o teu melhor na preparação?'],
   fuCommit2: ['Bom dia, [NOME]! Quem se compromete agora chega ao exame com outra segurança. Posso contar contigo?'],
-  fuCommit3: ['Olá, [NOME]. Respeito o teu tempo. 😊 Quando estiveres pronto(a), diz-me "sim" e continuamos.'],
+  fuCommit3: ['Olá, [NOME]. Respeito o teu tempo. 😊 Quando quiseres continuar, diz-me "sim".'],
   // Etapa 1.5.4: nao criou a conta
   fuAccount1: ['Olá, [NOME]! 😊 Em que passo ficaste: no site, no código do e-mail ou na escolha das disciplinas? Ajudo-te já.'],
   fuAccount2: ['Bom dia, [NOME]! Criar a conta demora uns 3 minutos. Queres fazer agora, comigo aqui?'],
@@ -248,7 +261,7 @@ export const T = {
   ],
   // "Agora nao" durante a regua: agradecer e perguntar quando voltar a falar.
   reguaNotNow: [
-    'Combinado, [NOME]! 😊 Sem problema nenhum, e obrigado por me dizeres.',
+    'Combinado, [NOME]! 😊 Sem problema nenhum, e obrigada por me dizeres.',
     `Até lá, continuas a estudar o capítulo 1 de todas as disciplinas, grátis, em ${SITE}.`,
     'Quando achas que podemos voltar a falar?',
   ],
@@ -336,7 +349,7 @@ export const T = {
     'Com o modo Super Nerd, as vidas não acabam: treinos sem parar.',
   ],
   accessProblem: [
-    'Obrigado por avisares, [NOME]! 😊 Vamos resolver.',
+    'Obrigada por avisares, [NOME]! 😊 Vamos resolver.',
     'Diz-me onde estás a tentar: na app ou no site? E o que aparece no ecrã? Se der, manda-me um print.',
     'Enquanto isso, podes estudar o capítulo 1 sem conta: no ecrã inicial, toca em "Experimentar sem conta". 🤝',
   ],
@@ -387,7 +400,7 @@ export const T = {
   // "NAO TENHO CONDICOES AGORA" (v38): Premio Super Nerd por mensagem. O
   // estudante reencaminha uma mensagem com o codigo de convite dele (ZN001...).
   noMoney: [
-    'Entendo, [NOME], e obrigado por seres sincero(a). 😊',
+    'Entendo, [NOME], e obrigada pela sinceridade. 😊',
     'Para não ficares sem estudar, a alternativa que temos é esta: mando-te uma mensagem pronta e tu reencaminhas para colegas que também vão fazer exame. Por cada colega que nos escrever e disser que curso vai fazer, avanças no prémio:\n\n- 5 colegas: 7 dias de acesso completo, grátis\n- 10 colegas: 14 dias (pelo menos 3 deles têm de avançar até aos pacotes)\n- 15 colegas: 30 dias (pelo menos 1 deles tem de aderir a um pacote)',
     'E o capítulo 1 de todas as disciplinas continua grátis para ti.',
     'Consegues fazer isso?',
@@ -452,7 +465,7 @@ export const T = {
     'Se puderes, fala com eles e incentiva-os a continuar a conversa connosco. 💪',
   ],
   prize30: [
-    '[NOME], chegaste aos 15 colegas e um deles já aderiu a um pacote! 🏆 Ganhaste 30 dias de acesso completo. Obrigado por ajudares os teus colegas a estudar.',
+    '[NOME], chegaste aos 15 colegas e um deles já aderiu a um pacote! 🏆 Ganhaste 30 dias de acesso completo. Obrigada por ajudares os teus colegas a estudar.',
   ],
   prize30Wait: [
     '[NOME], já tens 15 colegas! 🎉 Para os 30 dias, só falta que pelo menos 1 deles adira a um pacote. Enquanto isso, continuas com os teus 14 dias.',
@@ -463,13 +476,13 @@ export const T = {
   ],
   // "E gratis?", "tem taxas?", "afinal nao e mahala?"
   isFree: [
-    'Sim, [NOME]! 😊 O capítulo 1 de todas as disciplinas é grátis, com vídeos, resumos e perguntas tipo exame.',
+    'Boa pergunta, [NOME]! 😊 O capítulo 1 de todas as disciplinas é grátis, com vídeos, resumos e perguntas tipo exame.',
     'Para continuar do capítulo 2 em diante há o modo Super Nerd, por 1 ou 2 meses. Pagas uma vez e não renova sozinho.',
   ],
 
   // ---- Auxiliares --------------------------------------------------------------
   nonText: [
-    'Obrigado, [NOME]! 😊',
+    'Obrigada, [NOME]! 😊',
     'Para eu te orientar melhor, consegues escrever-me a resposta aqui por mensagem?',
   ],
   whyAsk: [

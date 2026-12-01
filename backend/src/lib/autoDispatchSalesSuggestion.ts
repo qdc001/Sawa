@@ -416,7 +416,10 @@ export async function autoDispatchSuggestion(suggestionId: string, io: any): Pro
   const updated = await prisma.aiSalesSuggestion.update({
     where: { id: suggestion.id },
     data: {
-      status: dispatch.error || executionError ? 'FAILED' : 'SENT',
+      // Se pelo menos uma parte saiu, o estudante recebeu a mensagem: conta como
+      // enviada (auditoria 01/12: FALHOU com a mensagem entregue fazia a Leiz voltar
+      // ao estado anterior e repetir o mesmo follow-up 2 a 4 vezes).
+      status: executionError || (dispatch.error && !(dispatch.sentMessageIds || []).length) ? 'FAILED' : 'SENT',
       decidedAt: new Date(),
       // decidedById fica null: marca decisao automatica pela IA
       finalParts: effectiveParts as any,

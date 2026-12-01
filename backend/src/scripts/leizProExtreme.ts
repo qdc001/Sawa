@@ -546,9 +546,10 @@ const CHAINS: Chain[] = [
   { name: 'sem dinheiro -> nao consegue -> mesmo motivo 2x', expect: 'despedida calorosa',
     msgs: ['Olá! Vi o anúncio da Zona Nerd e gostaria de saber como fazer parte.', 'Ana, UEM', 'Direito', 'nada', 'Sim', 'Sim', 'Estou falido', 'Não', 'Não conheço ninguém', 'Não conheço ninguém mesmo'],
     final: (st) => st.lastKey === 'ambGiveUp' },
-  { name: 'audio a meio', expect: 'equipa',
+  // Auditoria 01/12: o 1.o audio recebe logo "consegues escrever?" (e a equipa e avisada).
+  { name: 'audio a meio', expect: 'pede para escrever',
     msgs: ['Olá! Vi o anúncio da Zona Nerd e gostaria de saber como fazer parte.', 'Ana, UEM', '[AUDIO]'],
-    final: (st, d) => d.action === 'handoff' || d.action === 'wait' },
+    final: (st, d) => d.action === 'send_text' && d.next.lastKey === 'nonText' && !!d.notify },
 ];
 
 function fmt(d: Decision) {

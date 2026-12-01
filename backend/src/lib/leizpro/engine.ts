@@ -317,6 +317,15 @@ function choosePackage(st: LeizProState, count: number, months: 1 | 2, reason: s
     payFollow: { at: new Date(Date.now() + 86_400_000).toISOString(), sent: false },
   };
   const d = say('paymentChannels', s2, 'paying', `${reason}: ${label}, ${valor} MZN (Passo 3.2)`);
+  // Antes dos canais, o pacote e o valor confirmados (auditoria 01/12: os canais
+  // saiam sem valor e o estudante pagava 380 em vez de 390).
+  const avail = exam.filter(isAvailable).slice(0, count);
+  const prod = exam.filter((s) => !isAvailable(s));
+  const dur = months === 1 ? '1 mês' : '2 meses';
+  const what = avail.length === count ? joinE(avail) : `${count} disciplina${count > 1 ? 's' : ''}`;
+  const head = `Óptimo! Ficas com o *${label}*: ${what}, ${dur}, *${valor} MZN*, pagos uma só vez.`
+    + (prod.length ? ` ${joinE(prod)} ainda ${prod.length > 1 ? 'estão' : 'está'} em produção, por isso ainda não ${prod.length > 1 ? 'entram' : 'entra'} no pacote.` : '');
+  if (!d.parts.some((p) => p.includes(`${valor}`))) d.parts = [head, ...d.parts];
   d.notify = `escolheu o ${label} (${valor} MZN) e recebeu os canais de pagamento`;
   return d;
 }
@@ -379,7 +388,7 @@ function diagnosisQuestion(st: LeizProState, reason: string): Decision {
 
 // Conta criada (1.5.5): comeca pelo capitulo 1 da disciplina dificil.
 function accountCreated(st: LeizProState, reason: string): Decision {
-  const s2 = withSlot(st);
+  const s2 = withSlot(st, true);
   const exam = (examSubjects(s2.university, s2.course) || (s2.examSubjects?.length ? s2.examSubjects : null));
   const comeca = s2.hardSubject
     ? `Começa pelo capítulo 1 de ${s2.hardSubject}, que é onde disseste que te custa mais.`
@@ -431,10 +440,10 @@ function ambassador(st: LeizProState, u: Understanding, text: string, isThanks: 
   if (reason && reason === k) return ambGiveUp(st, `repete o mesmo motivo (${reason})`);
   if (reason) {
     if (reason === 'ambNoData') return say('ambNoData', withSlot(st, true), 'ambassador', 'motivo: nao tem dados/saldo', { dia: dayOnly(withSlot(st, true)) });
-    if (reason === 'ambSlow') return say('ambSlow', withSlot(st), 'ambassador', 'motivo: acha que nao vao entrar / vai demorar');
+    if (reason === 'ambSlow') return say('ambSlow', withSlot(st, true), 'ambassador', 'motivo: acha que nao vao entrar / vai demorar');
     return say(reason, st, 'ambassador', `motivo: ${reason === 'ambNoOne' ? 'nao conhece ninguem' : 'vergonha / nao gosta de pedir'}`);
   }
-  const yes = (u.intent === 'sim' || /^(vou tentar|vou fazer|posso tentar|consigo sim|da para|claro|vou partilhar|ja partilhei|ja mandei|ya|yah|yes|bora|siga)\b/.test(text)) && !NOT_YES.test(text.replace(/^vou tentar/, ''));
+  const yes = (u.intent === 'sim' || /^(afinal (consigo|da|posso)|vou tentar|vou fazer|posso tentar|consigo sim|da para|claro|vou partilhar|ja partilhei|ja mandei|ya|yah|yes|bora|siga)\b/.test(text)) && !NOT_YES.test(text.replace(/^vou tentar/, ''));
   const no = !yes && (u.intent === 'nao' || u.intent === 'sem_dinheiro' || u.intent === 'nao_sei' || /\b(nao (consigo|da|posso|vou|sei)|impossivel|dificil)\b/.test(text));
   // "A mensagem ja esta pronta. Consegues?" / "Queres que ta mande ja?" -> codigo e mensagem.
   if ((k === 'ambShy' || k === 'fuAmbNo1') && yes) return giveCode(st, 'quer a mensagem pronta para os colegas');
@@ -458,7 +467,8 @@ function ambassador(st: LeizProState, u: Understanding, text: string, isThanks: 
 // seguir a mensagem para reencaminhar, com o link. O codigo e o link sao gerados
 // no CRM quando a sugestao e gravada (marcas CODE_MARK / LINK_MARK).
 function giveCode(st: LeizProState, why: string): Decision {
-  const s2 = withSlot(st);
+  // Sem dinheiro: o proximo contacto e sempre noutro dia (dar tempo para partilhar).
+  const s2 = withSlot(st, true);
   const marks = { codigo: st.refCode || CODE_MARK, link: LINK_MARK };
   const d = say('ambYes', s2, 'followup', why, marks);
   d.parts = [...d.parts, ...fill(CUR.ambReady, s2, { ...vars(s2), ...marks })];
@@ -558,7 +568,7 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
   let u = u0;
   // So corrige leituras vagas do modelo; "quero o modo super nerd" continua Super Nerd.
   if (yesNoSteps.includes(stIn.step) && (u0.intentSource !== 'rule' || ['sim', 'da_dados', 'outro'].includes(u0.intent))
-      && /^(si+m+|xim|claro|com certeza|estou|tou|yes|yeah|yah|pos sim|pois sim|quero|sem duvida|exacto|exato|obvio|consigo)\b/.test(text.replace(/^(eu|ah|oh|bom|ok)\s+/, ''))
+      && /^(si+m+|xim|claro|com certeza|estou|tou|yes|yeah|yah|pos sim|pois sim|quero|sem duvida|exacto|exato|obvio|consigo|garanto|prometo|vamos|conta comigo|afirmativo|positivo|de certeza|absolutamente|com toda a certeza|ss+|pronto|pronta|totalmente|e claro|lógico|logico|podes contar|pode contar|ja estou|eu estou|100|cem por cento|mil por cento|ya|yah|tudo bem|por mim tudo bem|por mim sim|por mim esta bem|sem problema|nenhum problema)\b/.test(text.replace(/^(eu|ah|oh|bom|ok)\s+/, ''))
       // "Estou falido", "tou ocupado", "estou sem dinheiro": nao e um sim.
       && !NOT_YES.test(text)) {
     u = { ...u0, intent: 'sim' };
@@ -608,7 +618,15 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
   if (/\b(suicid\w*|matar-me|me matar|vou me matar|tirar a (minha )?(propria )?vida|nao quero (mais )?viver|quero morrer|acabar com (a minha vida|tudo))\b/.test(text)) {
     return handoff(stIn, `URGENTE: o estudante fala em suicidio/risco de vida ("${rawText.trim().slice(0, 80)}"): uma pessoa da equipa responde ja`);
   }
-  if (/\[(audio|ptt)\]/i.test(rawText)) return handoff(st, 'mandou um audio: a Sherone nao responde a audios');
+  // Audio: pede logo para escrever (auditoria 01/12: os audios ficavam horas a
+  // espera da equipa). A segunda vez seguida, ou a pagar, passa a equipa.
+  if (/\[(audio|ptt)\]/i.test(rawText)) {
+    if (st.lastKey === 'nonText' || st.step === 'paying' || st.step === 'start') return handoff(st, 'mandou um audio: a Sherone nao responde a audios');
+    const d = say('nonText', st, st.step, 'mandou um audio: pede para escrever');
+    d.next = { ...d.next, lastQuestion: st.lastQuestion };
+    d.notify = 'mandou um áudio: a Sherone pediu para escrever (ouve o áudio se for importante)';
+    return d;
+  }
   if (st.step !== 'start' && /^\s*\[sticker\]\s*$/i.test(rawText)) return wait(st, 'mandou um sticker: nao responder');
   if (st.step !== 'start' && /\b(burr[oa]s?|estupid\w*|idiota\w*|merda|ladr(ao|oes|ona)|vigarist\w*|golpist\w*|otari\w*|palhac\w*|fod\w*|caralh\w*|cabr(ao|oes)|denunciar|policia)\b/.test(text)) {
     return handoff(stIn, `mensagem agressiva/queixa ("${rawText.trim().slice(0, 80)}"): uma pessoa da equipa responde`);
@@ -706,7 +724,10 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
       && (u.intent === 'sem_dinheiro' || payDate || /\bainda nao\b/.test(text))) {
     // Guia v32: 1.o follow-up no dia que ele disse, a tarde; sem dia concreto, regras dos tiques.
     const day = payDayAt(text, new Date());
-    const pf = day ? { at: day.toISOString(), sent: false, day: day.toISOString() } : { at: new Date().toISOString(), sent: false };
+    // Sem dia concreto: 3 dias (simulacao de 01/12: "Ainda nao!" recebia o mesmo
+    // "Conseguiste fazer o pagamento?" no dia seguinte).
+    const later = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const pf = day ? { at: day.toISOString(), sent: false, day: day.toISOString() } : { at: later, sent: false };
     const d = say('payLater', { ...st, payFollow: pf }, 'paying', 'diz quando consegue pagar ("JA DISSE QUANDO CONSIGO PAGAR")');
     d.notify = `diz quando consegue pagar${st.pkg ? ` o ${st.pkg}` : ''}: "${rawText.trim().slice(0, 100)}"`
       + (day ? ` (1.o follow-up ${day.toLocaleDateString('pt-PT', { timeZone: 'Africa/Maputo', weekday: 'long', day: 'numeric', month: 'long' })}, as 12h)` : ' (sem dia concreto: follow-ups pelas regras dos tiques)');
@@ -855,12 +876,17 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
 
     case 'ask_online':
       if (u.intent === 'sim') return say('vaccineCommitment', st, 'ask_commitment', 'esta a vontade com o online: vacina do compromisso (Passo 1.5.2)');
-      if (u.intent === 'nao') return say('presencial', st, 'ask_online', 'hesita com o online: resposta do Fluxo 5 (presencial)');
+      // O texto do presencial so a quem fala de presencial/aulas fisicas (auditoria
+      // 01/12: saia a quem so disse "nao sei" ou "mais ou menos").
+      if (u.intent === 'nao') {
+        if (/\b(presencia\w*|sala|aulas? fisicas?|explicador|cara a cara|professor ao vivo)\b/.test(text)) return say('presencial', st, 'ask_online', 'hesita com o online: resposta do Fluxo 5 (presencial)');
+        return withResume(say('howOnline', st, 'ask_online', 'hesita com o online: como e estudar online'), st);
+      }
       return repeatOrHandoff(st, `resposta vaga a "estas a vontade online?" (intencao ${u.intent})`);
 
     case 'ask_commitment':
       if (u.intent === 'sim') return sendPackages(st, 'comprometido: envio dos pacotes (Passo 1.5.3)');
-      if (u.intent === 'nao') return say('hesitant', withSlot(st, /\bhoje\b/.test(text)), 'pdf_sent', 'resposta hesitante ao compromisso: capitulo 1 sem conta e proximo contacto');
+      if (u.intent === 'nao') return say('hesitant', withSlot(st, true), 'pdf_sent', 'resposta hesitante ao compromisso: capitulo 1 sem conta e proximo contacto');
       return repeatOrHandoff(st, `resposta vaga ao compromisso (intencao ${u.intent})`);
 
     case 'pdf_sent': {
@@ -878,26 +904,39 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
           const t2 = parseTimeChoice(`${rawText} as ${h}h`, st.offered);
           if (t2.kind === 'slot' || t2.kind === 'out_of_hours') tc = { kind: 'slot', at: t2.at };
         }
-        if (tc.kind === 'slot' && tc.at.toISOString() !== st.regua.startAt) {
+        // "Sim, ja decidi" / "quero o B" nao sao uma nova hora.
+        if (tc.kind === 'slot' && tc.at.toISOString() !== st.regua.startAt && !/\b(decid\w*|pacote|quero|fico|escolh\w*)\b/.test(text)) {
           const label = slotLabel(tc.at);
           return wait(st, `combinou outro dia/hora para dizer o pacote (${label}): a regua conta a partir dai`,
             { regua: { startAt: tc.at.toISOString(), sent: 0 }, offered: [{ iso: tc.at.toISOString(), label }] });
         }
-        if (u.intent === 'sim' || isThanks || tc.kind === 'slot') return wait(st, 'aceitou o dia combinado: a regua de follow-up conta a partir dai');
+        // So uma confirmacao curta ("sim", "ok, combinado") e "aceitou o dia". Perguntas,
+        // escolhas ("quero apenas Historia") e "ja decidi" seguem para resposta (auditoria 01/12).
+        const shortConfirm = !/\?/.test(rawText) && words.length <= 6 && !u.subjects.length
+          && !/\b(decid\w*|escolh\w*|fico|ficar|quero|pacote|pag\w*|quanto|valor)\b/.test(text);
+        if ((u.intent === 'sim' || isThanks || tc.kind === 'slot') && shortConfirm) return wait(st, 'aceitou o dia combinado: a regua de follow-up conta a partir dai');
+        if (u.intent === 'sim' && /\b(decid\w*|ja sei)\b/.test(text)) return say('askPackage', st, 'pdf_sent', 'diz que ja decidiu: com qual dos pacotes vai ficar');
       }
       // A meio da regua (ou depois da despedida): "sim, ja decidi" -> qual pacote?
       if (st.lastKey && ['reguaContact1', 'reguaContact2', 'reguaFarewell', 'askPackage'].includes(st.lastKey)) {
-        if (u.intent === 'sim' && st.lastKey !== 'askPackage') return say('askPackage', st, 'pdf_sent', 'respondeu a regua: com qual dos pacotes vai ficar');
+        const reguaYes = u.intent === 'sim' || (/^(ja|ja sim|sim ja|sim|continua|continuar|quero continuar|vamos|bora)\W*$/.test(text) || /^(sim,? )?(ja )?decid\w*/.test(text));
+        if (reguaYes && !NOT_YES.test(text.replace(/^ja\b/, '')) && st.lastKey !== 'askPackage') return say('askPackage', st, 'pdf_sent', 'respondeu a regua: com qual dos pacotes vai ficar');
         if (u.intent === 'sem_dinheiro') return noMoney(st, text);
         if (u.intent === 'nao') return say('reguaNotNow', st, 'followup', '"agora nao" na regua: agradecer e perguntar quando voltar a falar (Fluxo 6)');
         if (isThanks) return wait(st, 'agradeceu: nao e preciso responder');
       }
-      if (u.intent === 'sim') return say('accountHelp', st, 'account_help', 'vai criar a conta: passo a passo (Passo 1.5.4)');
+      // "Sim" / "esta bem" depois dos pacotes nao e "vou criar a conta" (auditoria
+      // 01/12: a equipa teve de pedir desculpa). So com "conta"/"criar" vai para a conta.
+      if (u.intent === 'sim') {
+        if (/\b(conta|criar|registar|cadastr\w*)\b/.test(text)) return say('accountHelp', st, 'account_help', 'vai criar a conta: passo a passo (Passo 1.5.4)');
+        return say('askPackage', st, 'pdf_sent', '"sim" depois dos pacotes: com qual dos pacotes vai ficar');
+      }
       if (u.intent === 'sem_dinheiro') return noMoney(st, text);
       // Depois de um "agora nao", o proximo contacto nunca e no mesmo dia.
       if (u.intent === 'nao') return say('notNow', withSlot(st, true), 'followup', 'agora nao: capitulo 1 gratis e proximo contacto');
       if (u.intent === 'gostou') return say('liked', st, 'pdf_sent', 'gostou: com qual dos pacotes vai ficar (Passo 2.1.1)');
       if (isThanks) return wait(st, 'agradeceu: nao e preciso responder');
+      if (!/\?/.test(rawText) && /^(vou (abrir|ver|ler|analisar|olhar|estudar)|ja (vou ver|abro|vejo)|depois (digo|te digo|falo|respondo))\b/.test(text)) return wait(st, 'vai ver os pacotes e depois diz: espera (a regua conta a partir do dia combinado)');
       return handoff(st, `resposta depois dos pacotes (intencao ${u.intent}): a equipa acompanha`);
     }
 
@@ -946,7 +985,7 @@ export async function loadState(workspaceId: string, contactId: string): Promise
     orderBy: { createdAt: 'desc' },
     select: { createdAt: true },
   });
-  const last = await prisma.aiSalesSuggestion.findFirst({
+  let last = await prisma.aiSalesSuggestion.findFirst({
     where: {
       workspaceId,
       contactId,
@@ -955,8 +994,31 @@ export async function loadState(workspaceId: string, contactId: string): Promise
       ...(reset ? { createdAt: { gt: reset.createdAt } } : {}),
     },
     orderBy: { createdAt: 'desc' },
-    select: { actionPayload: true },
+    select: { actionPayload: true, createdAt: true },
   });
+  // Uma sugestao mais recente marcada FALHOU cuja mensagem chegou mesmo ao
+  // estudante (ha uma mensagem nossa nao falhada logo a seguir) conta como
+  // enviada: o estado dela e o actual (auditoria 01/12: follow-ups repetidos).
+  const failed = await prisma.aiSalesSuggestion.findFirst({
+    where: {
+      workspaceId, contactId, modelUsed: { startsWith: 'leizpro' }, status: 'FAILED',
+      action: { in: ['send_text', 'send_pdf', 'send_product'] },
+      createdAt: { gt: last?.createdAt || reset?.createdAt || new Date(0) },
+    },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, actionPayload: true, createdAt: true, sentMessageIds: true },
+  });
+  if (failed) {
+    const ids = Array.isArray(failed.sentMessageIds) ? (failed.sentMessageIds as any[]).filter((x) => typeof x === 'string') : [];
+    const out = await prisma.message.findFirst({
+      where: {
+        contactId, direction: 'OUTBOUND', isInternal: false, NOT: { status: 'FAILED' },
+        ...(ids.length ? { id: { in: ids } } : { createdAt: { gte: failed.createdAt, lte: new Date(failed.createdAt.getTime() + 30 * 60_000) } }),
+      },
+      select: { id: true },
+    });
+    if (out) last = { actionPayload: failed.actionPayload, createdAt: failed.createdAt };
+  }
   const saved = (last?.actionPayload as any)?.leizpro;
   if (!saved || typeof saved !== 'object') return { ...INITIAL_STATE };
   const st = { ...INITIAL_STATE, ...saved } as LeizProState;
@@ -1109,6 +1171,10 @@ export function needsSecondOpinion(st: LeizProState, u: Understanding, d: Decisi
     return `o ${slot === 'name' ? 'nome' : slot === 'university' ? 'nome da universidade' : 'curso'} pedido nao foi lido pelas regras`;
   }
   // Uma regra mandou para a equipa (ja pagou, desconfianca...): a equipa ja trata.
+  // Excepto perguntas sobre o conteudo/funcionamento ("tem videos de fisica?",
+  // "quantos capitulos?"): o Gemini responde com os factos do guia antes de
+  // passar a equipa (auditoria 01/12: 54 passagens desnecessarias).
+  if (u.intentSource === 'rule' && d.action === 'handoff' && u.intent === 'duvida') return 'pergunta sobre o conteudo/funcionamento: tentar responder com os factos do guia';
   if (u.intentSource === 'rule' && d.action === 'handoff') return null;
   if (u.intentSource !== 'rule') {
     return d.action === 'handoff'
@@ -1165,7 +1231,7 @@ function guideFacts(): string {
 
 // Verificacao da resposta escrita: so factos do guia, curta e a voltar a etapa.
 const PROMISES = ['prestac', 'parcel', 'desconto', 'promoc', 'reembols', 'garanti', 'devolv', 'oferta', 'mukuru', 'transferencia internacional'];
-export function checkImprovised(parts: string[], facts: string): string | null {
+export function checkImprovised(parts: string[], facts: string, context = ''): string | null {
   if (!parts.length || parts.length > 3) return 'tem de ter 1 a 3 mensagens';
   if (parts.some((p) => p.length > 450) || parts.join(' ').length > 900) return 'texto demasiado longo';
   if (hasPlaceholders(parts) || /[[\]{}<>]/.test(parts.join(' '))) return 'campos por preencher';
@@ -1176,8 +1242,13 @@ export function checkImprovised(parts: string[], facts: string): string | null {
   }
   const all = parts.join(' ');
   const factDigits = facts.replace(/(\d)[\s.](?=\d)/g, '$1');
+  // Horas, dias e numeros ditos na conversa ("as 18h", "dia 26") nao sao factos
+  // inventados (auditoria 01/12: respostas certas iam para a equipa por causa do "18").
+  const ctxDigits = context.replace(/(\d)[\s.](?=\d)/g, '$1');
   for (const m of all.replace(/(\d)[\s.](?=\d)/g, '$1').matchAll(/\d{2,}/g)) {
-    if (!factDigits.includes(m[0])) return `numero que nao esta no guia (${m[0]})`;
+    if (factDigits.includes(m[0]) || ctxDigits.includes(m[0])) continue;
+    if (Number(m[0]) <= 31 && !new RegExp(`${m[0]}\s*(mzn|mt|meticais)`, 'i').test(all)) continue;
+    return `numero que nao esta no guia (${m[0]})`;
   }
   for (const m of all.matchAll(/\b[\w-]+\.(com|co\.mz|net|org|io|app)\b\S*/gi)) {
     if (!facts.toLowerCase().includes(m[0].toLowerCase().replace(/[.,;!?)]+$/, ''))) return `link que nao esta no guia (${m[0]})`;
@@ -1186,7 +1257,6 @@ export function checkImprovised(parts: string[], facts: string): string | null {
   const nFacts = norm(facts);
   for (const w of PROMISES) if (nAll.includes(w) && !nFacts.includes(w)) return `promessa fora do guia ("${w}")`;
   if (/(?<!\d)8[2-7]\d{6}(?!\d)/.test(all)) return 'numero de 8 digitos';
-  if (!parts[parts.length - 1].includes('?')) return 'nao termina com a pergunta da etapa';
   return null;
 }
 
@@ -1279,11 +1349,17 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
       so.choice = -1;
       const parts = (Array.isArray(r.json?.resposta) ? r.json.resposta : [r.json?.resposta])
         .map((p: unknown) => String(p ?? '').trim()).filter(Boolean);
-      const bad = so.confidence === 'baixa' ? 'confianca baixa' : checkImprovised(parts, facts);
+      const bad = so.confidence === 'baixa' ? 'confianca baixa' : checkImprovised(parts, facts, [rawText, ...history.slice(-6)].join(' '));
       if (bad) {
         so.rejected = bad;
+        // Antes de passar a equipa: se a regra tinha uma resposta do guia, usa-a.
+        if (d.action !== 'handoff' && d.action !== 'wait' && !hasPlaceholders(d.parts)) {
+          return { d: { ...d, reason: `${d.reason} [Gemini escreveu, mas nao passou na verificacao (${bad}): fica a resposta do guia]` }, so };
+        }
         return { d: handoff(st, `a supervisora (Gemini) escreveu uma resposta que nao passou na verificacao (${bad}): ${so.motive || 'sem motivo'}`), so };
       }
+      // Sempre a voltar a etapa: se a resposta nao acaba numa pergunta, junta a da etapa.
+      if (!parts[parts.length - 1].includes('?') && stepQuestion && !parts.includes(stepQuestion)) parts.push(stepQuestion);
       so.improvised = parts;
       return {
         d: {
@@ -1365,6 +1441,15 @@ export async function runTurn(state: LeizProState, text: string, workspaceId?: s
     && !d.parts.some((p) => /ainda n[aã]o est[aá] dispon/i.test(p))) {
     const lst = prodSubjects.length === 1 ? `A de ${prodSubjects[0]} ainda não está disponível` : `As de ${prodSubjects.join(' e ')} ainda não estão disponíveis`;
     d.parts = [`${lst}. Estamos a preparar o conteúdo.`, ...d.parts];
+  }
+  // Nunca a mesma pergunta pela 3.a vez (auditoria 01/12: "1 mes ou 2 meses?"
+  // saiu 4 vezes e a estudante perguntou "Isso e burla?"). A equipa responde.
+  if (d.action === 'send_text' && d.parts.length && history.length) {
+    const q = flat(d.parts[d.parts.length - 1]).slice(0, 50);
+    const ours = history.filter((l) => l.startsWith('Zona Nerd:')).map(flat);
+    if (q.length >= 20 && ours.filter((l) => l.includes(q)).length >= 2) {
+      d = handoff(state, `ia fazer a mesma pergunta pela 3.a vez ("${d.parts[d.parts.length - 1].slice(0, 80)}"): uma pessoa responde`);
+    }
   }
   // A regua so continua enquanto ele esta a decidir o pacote (pdf_sent).
   if (d.next.step !== 'pdf_sent') d.next = { ...d.next, regua: null };
@@ -1467,8 +1552,10 @@ export function reguaDue(st: LeizProState): Date | null {
 // Cada etapa tem 3 follow-ups quando o estudante deixa de responder; a hora sai
 // dos tiques do WhatsApp (fuTiming.ts). Depois do 3.o, a Reactivacao. Se ele
 // responder, runTurn limpa `fu` e a conversa continua na etapa onde parou.
-export type FuStage = 'course' | 'connection' | 'online' | 'commit' | 'account' | 'package' | 'pay' | 'amb' | 'ambNo';
+export type FuStage = 'greet' | 'checkin' | 'course' | 'connection' | 'online' | 'commit' | 'account' | 'package' | 'pay' | 'amb' | 'ambNo';
 export const FU_KEYS: Record<FuStage, [TemplateKey, TemplateKey, TemplateKey]> = {
+  greet: ['fuGreet1', 'fuGreet2', 'fuGreet3'],
+  checkin: ['fuCheckIn1', 'fuCheckIn2', 'fuCheckIn3'],
   course: ['fuCourse1', 'fuCourse2', 'fuCourse3'],
   connection: ['fuConn1', 'fuConn2', 'fuConn3'],
   online: ['fuOnline1', 'fuOnline2', 'fuOnline3'],
@@ -1480,7 +1567,7 @@ export const FU_KEYS: Record<FuStage, [TemplateKey, TemplateKey, TemplateKey]> =
   ambNo: ['fuAmbNo1', 'fuAmbNo2', 'fuAmbNo3'],
 };
 const FU_LABEL: Record<FuStage, string> = {
-  course: 'Etapa 1.3 (curso)', connection: 'Etapa 1.4 (dificuldade)', online: 'Etapa 1.5.1 (online)',
+  greet: 'Etapa 1.1/1.2 (nome e universidade)', checkin: 'Contacto combinado (agora nao / capitulo 1)', course: 'Etapa 1.3 (curso)', connection: 'Etapa 1.4 (dificuldade)', online: 'Etapa 1.5.1 (online)',
   commit: 'Etapa 1.5.2 (compromisso)', account: 'Etapa 1.5.4 (criar a conta)', package: 'Etapa 2.1.1 (escolher o pacote)',
   pay: 'Etapa 3.2 (pagamento)', amb: 'Premio Embaixador ("consegues fazer isso?")', ambNo: 'Premio Embaixador ("o que te impede?")',
 };
@@ -1494,17 +1581,66 @@ function examCount(st: LeizProState): number | null {
 export function fuStageOf(st: LeizProState): FuStage | null {
   if (st.fu?.stage) return st.fu.stage;
   switch (st.step) {
-    case 'diagnosis': return st.name && st.university && !st.course ? 'course' : null;
+    // Auditoria 01/12: quem nao respondeu a saudacao (ou nao deu o nome/universidade)
+    // ficava sem nenhum follow-up (cerca de 37 conversas).
+    // Ja disse o nome: so falta o curso (sem voltar a pedir o nome).
+    case 'diagnosis': return st.name ? (st.course ? null : 'course') : 'greet';
     case 'connection': return 'connection';
     case 'ask_online': return 'online';
     case 'ask_commitment': return 'commit';
     case 'account_help': return 'account';
     // Depois dos pacotes e a regua (Fluxo 6); "com qual dos pacotes?" fora da regua e a etapa 2.1.1.
-    case 'pdf_sent': return st.lastQuestion && ['liked', 'askPackage'].includes(st.lastQuestion) && !(st.regua && st.regua.sent < REGUA_DAYS.length) ? 'package' : null;
+    // Depois dos pacotes sem regua activa (ex.: devolvida pela equipa, 27/11: 43
+    // leads ficaram parados) -> follow-ups do pacote (2.1.1).
+    // (Regua acabada = despedida feita: nada mais.)
+    case 'pdf_sent':
+      if (st.regua && st.regua.sent < REGUA_DAYS.length) return null;
+      // Hesitou ou disse "agora nao": o contacto combinado e para ver como esta,
+      // nao para perguntar "1 mes ou 2 meses?" (simulacao de 01/12).
+      if (st.lastKey === 'hesitant' || st.lastKey === 'notNow') return 'checkin';
+      if (!st.regua) return 'package';
+      return st.lastQuestion && ['liked', 'askPackage'].includes(st.lastQuestion) ? 'package' : null;
+    // "Falamos amanha as 9h?" (agora nao, conta criada, mensagem dos convites):
+    // o contacto combinado tem de acontecer (auditoria 01/12: 28 conversas sem ele).
+    case 'followup':
+      if (!st.offered?.length && !st.fuAt) return null;
+      if (st.lastKey === 'ambYes' || st.lastKey === 'ambReady') return 'amb';
+      if (st.lastKey && ['notNow', 'accountCreated', 'hesitant'].includes(st.lastKey)) return 'checkin';
+      if (st.lastKey === 'liked') return 'package';
+      return null;
     case 'paying': return st.payFollow?.skip ? null : 'pay';
     case 'ambassador': return st.lastQuestion === 'noMoney' ? 'amb' : st.lastQuestion === 'ambNo' ? 'ambNo' : null;
     default: return null;
   }
+}
+
+// Perguntas do guia de cada etapa: o follow-up da etapa so sai se a nossa
+// ultima mensagem for uma delas (ou um follow-up da mesma etapa). Simulacao de
+// 01/12 nas 726 conversas reais: com o passo guardado desactualizado (equipa a
+// meio, sincronizacao), saiam "diz-me o teu nome" a quem ja estava a pagar.
+const STAGE_QUESTIONS: Record<FuStage, TemplateKey[]> = {
+  greet: ['greeting', 'askNameOnly', 'askNameAgain', 'askUniOnly', 'askUniCourse', 'priceFirst'],
+  checkin: ['notNow', 'hesitant', 'accountCreated'],
+  course: ['askCourse', 'courseClarify', 'askUniCourse', 'askUniOnly'],
+  connection: ['connection'],
+  online: ['vaccineOnline', 'presencial', 'howOnline'],
+  commit: ['vaccineCommitment'],
+  account: ['accountHelp', 'emailCode', 'linkProblem', 'accessProblem'],
+  package: ['packagesPdf', 'packagesText', 'liked', 'askPackage', 'reguaContact1', 'reguaContact1Generic', 'reguaContact2', 'consultFamily'],
+  pay: ['paymentChannels', 'payLater'],
+  amb: ['noMoney', 'ambYes', 'ambReady', 'ambNoOne', 'ambShy', 'ambNoData', 'ambSlow'],
+  ambNo: ['ambNo'],
+};
+export function lastOutFitsStage(stage: FuStage, content: string): boolean {
+  const t = flat(content);
+  if (!t.trim()) return false;
+  const keys = [...STAGE_QUESTIONS[stage], ...FU_KEYS[stage]];
+  if (keys.some((k) => CUR[k] && templateProbes(k).some((p) => t.includes(p)))) return true;
+  // Canais de pagamento escritos a mao (numeros).
+  // So com os numeros: "Posso mandar os canais de pagamento?" nao e te-los enviado.
+  if (stage === 'pay' && /871443442|858395481/.test(t)) return true;
+  if (stage === 'package' && /ja decidiste com qual pacote|com qual dos pacotes|pacotes detalhados/.test(t)) return true;
+  return false;
 }
 
 // "Bom dia" do guia conforme a hora de envio (os envios sao das 12h as 20h).
@@ -1536,7 +1672,15 @@ export function fuTurn(st: LeizProState, kind: 'fu' | 'last' | 'reactivation', a
   const key: TemplateKey = kind === 'reactivation' ? 'reactivation' : kind === 'last' ? FU_KEYS[stage][2] : FU_KEYS[stage][Math.min(n, 2)];
   const sent = kind === 'reactivation' ? 4 : kind === 'last' ? 3 : n + 1;
   const v = fuVars(st);
-  const parts = greetingFor(fill(CUR[key], st, v), at);
+  // Sem universidade conhecida: "que curso queres fazer?" (sem "na universidade").
+  const src = stage === 'course' && !st.university
+    ? CUR[key].map((x) => x.replace(/ (na|da|para a) \{universidade\}/g, '').replace(/o exame da \{universidade\}/g, 'o exame'))
+    : CUR[key];
+  let parts = greetingFor(fill(src, st, v), at);
+  if (stage === 'course' && !st.university) {
+    parts = parts.map((x) => x.replace('só me falta saber: que curso queres fazer?', 'só me falta saber para que universidade e curso vais fazer exame.')
+      .replace('Diz-me só o curso,', 'Diz-me só a universidade e o curso,').replace('diz-me o curso e', 'diz-me a universidade e o curso e'));
+  }
   const next: LeizProState = {
     ...st, fu: { stage, n: sent }, lastKey: key, lastQuestion: key, retries: 0,
     ...(stage === 'pay' && st.payFollow ? { payFollow: { ...st.payFollow, sent: true } } : {}),
@@ -1568,9 +1712,19 @@ export async function generateLeizProStageFollowup(opts: { workspaceId: string; 
   const lastOut = await prisma.message.findFirst({
     where: { contactId: opts.contactId, direction: 'OUTBOUND', isInternal: false, NOT: { status: 'FAILED' } },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, status: true, createdAt: true, deliveredAt: true, readAt: true },
+    select: { id: true, status: true, createdAt: true, deliveredAt: true, readAt: true, content: true, type: true },
   });
   if (!lastOut) return null;
+  {
+    // O follow-up tem de condizer com a nossa ultima mensagem (ver lastOutFitsStage).
+    CUR = await loadTexts(opts.workspaceId);
+    const stg = fuStageOf(st)!;
+    const isPdf = lastOut.type === 'DOCUMENT';
+    if (!(isPdf && stg === 'package') && !lastOutFitsStage(stg, lastOut.content || '')) return null;
+    // Conversa parada ha mais de 10 dias: nao e um follow-up da etapa ("ficou alguma
+    // duvida?" 40 dias depois); so a Reactivacao, que tem o seu proprio ritmo.
+    if ((st.fu?.n ?? 0) < 3 && lastOut.createdAt.getTime() < Date.now() - 10 * 86_400_000) return null;
+  }
   // A ultima mensagem foi escrita pela equipa (e ainda nao foi lida pela
   // Sherone, ver absorbTeamMessages): espera.
   if (await teamTookOver(opts.contactId)) return null;
@@ -1599,7 +1753,10 @@ export async function generateLeizProStageFollowup(opts: { workspaceId: string; 
   const { fuDue } = await import('./fuTiming');
   const stage0 = fuStageOf(st);
   const payDay = stage0 === 'pay' && (st.fu?.n ?? 0) === 0 && st.payFollow?.day ? new Date(st.payFollow.day) : null;
-  const teamDay = !payDay && (st.fu?.n ?? 0) === 0 && st.fuAt ? new Date(st.fuAt) : null;
+  // "Ainda nao" / "mais tarde" sem dia: o 1.o follow-up de pagamento so depois de `at`.
+  if (stage0 === 'pay' && (st.fu?.n ?? 0) === 0 && !payDay && st.payFollow?.at && new Date(st.payFollow.at).getTime() > Date.now()) return null;
+  const agreed = st.fuAt || (st.step === 'followup' ? st.offered?.[0]?.iso : null);
+  const teamDay = !payDay && (st.fu?.n ?? 0) === 0 && agreed ? new Date(agreed) : null;
   const due = payDay ? { at: payDay, kind: 'fu' as const, why: 'dia que disse que pagava (guia v32)' }
     : teamDay ? { at: teamDay, kind: 'fu' as const, why: 'dia combinado pela equipa' } : fuDue({
     sent: st.fu?.n ?? 0,
@@ -1649,7 +1806,10 @@ function courseName(c: string): string {
 export function reguaContext(st: LeizProState): { course: string; subjects: string[] } | null {
   if (!st.course) return null;
   const opts = examOptions(st.university, st.course);
-  const subjects = opts && opts[0].length ? opts[0].slice(0, 2) : (st.examSubjects || []);
+  // So disciplinas com conteudo (auditoria 01/12: a regua propos um "Pacote D
+  // (Portugues e Ingles)" com o Ingles ainda em producao).
+  const all = opts && opts[0].length ? opts[0] : (st.examSubjects || []);
+  const subjects = all.filter(isAvailable).slice(0, 2);
   return subjects.length ? { course: st.course, subjects } : null;
 }
 
@@ -1673,7 +1833,10 @@ export function reguaTurn(st: LeizProState, texts?: Texts): { parts: string[]; n
   const n = st.regua?.sent ?? 0;
   let key = REGUA_KEYS[n];
   let extra: Record<string, string> = {};
-  if (key === 'reguaContact1') ({ key, vars: extra } = reguaContact1(st));
+  if (key === 'reguaContact1') {
+    if (reguaContext(st)) ({ key, vars: extra } = reguaContact1(st));
+    else key = 'reguaContact1Generic';
+  }
   const parts = fill(CUR[key], st, { ...vars(st), ...extra });
   const next: LeizProState = { ...st, regua: { startAt: st.regua?.startAt || new Date().toISOString(), sent: n + 1 }, lastKey: key, lastQuestion: key, retries: 0 };
   return { parts, next };
@@ -1711,7 +1874,7 @@ export async function refreshPendingFollowups(workspaceId: string): Promise<numb
 }
 
 // Aviso (uma vez por regua): nao fez o follow-up por falta de curso/disciplinas.
-async function warnNoReguaContext(workspaceId: string, contactId: string, leadId: string | null, st: LeizProState, ctxState: LeizProState) {
+async function warnNoReguaContext(workspaceId: string, contactId: string, leadId: string | null, st: LeizProState, ctxState: LeizProState, sentGeneric = false) {
   if (!st.regua) return;
   const skipKey = `${st.regua.startAt}#sem-contexto`;
   const warned = await prisma.aiSalesSuggestion.findFirst({
@@ -1721,18 +1884,20 @@ async function warnNoReguaContext(workspaceId: string, contactId: string, leadId
   const why = !ctxState.course
     ? 'nao sei o curso do estudante'
     : `o curso "${ctxState.course}" nao esta nos editais e o estudante nao disse as disciplinas do exame`;
-  const notify = `nao fiz o follow-up da regua porque ${why}. Diz-me o curso e as disciplinas, ou faz o follow-up a mao.`;
+  const notify = sentGeneric
+    ? `o 1.o follow-up da regua saiu com o texto generico porque ${why}. Completa o curso e as disciplinas no contacto para os proximos.`
+    : `nao fiz o follow-up da regua porque ${why}. Diz-me o curso e as disciplinas, ou faz o follow-up a mao.`;
   const rec = await prisma.aiSalesSuggestion.create({
     data: {
       workspaceId, contactId, leadId,
       parts: [] as any, action: 'wait', productFileIds: [] as any,
-      actionPayload: { leizpro: { ...st, regua: null }, followupKey: skipKey, notify } as any,
-      reasoning: `Regua de follow-up nao enviada: ${why}.`,
+      actionPayload: { leizpro: sentGeneric ? st : { ...st, regua: null }, followupKey: skipKey, notify } as any,
+      reasoning: sentGeneric ? `Regua: contacto 1 com o texto generico (${why}).` : `Regua de follow-up nao enviada: ${why}.`,
       principlesUsed: [] as any, modelUsed: 'leizpro:regua-sem-contexto', status: 'APPROVED', decidedAt: new Date(),
     },
   });
   await notifyHandoff(workspaceId, contactId, rec).catch(() => {});
-  await syncStage(workspaceId, contactId, { ...st, regua: null });
+  if (!sentGeneric) await syncStage(workspaceId, contactId, { ...st, regua: null });
 }
 
 // Limpeza (agendador): follow-ups da regua por aprovar, feitos antes desta
@@ -1838,11 +2003,12 @@ export async function generateLeizProFollowup(opts: { workspaceId: string; conta
 
   // Sem curso nem disciplinas (atendido a mao, ou curso fora dos editais sem as
   // disciplinas): procura nas mensagens dele; se nao houver, nao envia e avisa.
+  // Sem contexto: o contacto 1 sai na mesma com o texto generico (auditoria 01/12:
+  // 32 conversas ficaram paradas); a equipa recebe o aviso para completar o curso.
   let ctxState = st;
   if (!reguaContext(st)) ctxState = await contextFromMessages(opts.contactId, st);
-  if (!reguaContext(ctxState)) {
-    await warnNoReguaContext(opts.workspaceId, opts.contactId, opts.leadId || null, st, ctxState);
-    return null;
+  if (!reguaContext(ctxState) && n === 0) {
+    await warnNoReguaContext(opts.workspaceId, opts.contactId, opts.leadId || null, st, ctxState, true);
   }
 
   CUR = await loadTexts(opts.workspaceId);
@@ -1987,6 +2153,11 @@ export async function handBackToLeiz(workspaceId: string, contactId: string, lea
     const access = parseWelcome(welcome.content || '', welcome.createdAt, st.snMonths, st.examSubjects?.length ? st.examSubjects.join(' e ') : null);
     st = { ...st, step: access ? 'active' : 'followup', access: access || st.access };
     summary = access ? 'acesso activo (boas-vindas encontradas)' : 'boas-vindas sem data de fim: segue como conta criada';
+  } else if (outs.some((m) => PAID_RE.test(m.content || ''))) {
+    // A equipa ja confirmou o pagamento (auditoria 01/12: clientes pagos continuavam
+    // "a pagar" e recebiam follow-ups de venda). A equipa acompanha ate as boas-vindas.
+    st = { ...st, step: 'handoff', paidOnce: true, payFollow: null, regua: null };
+    summary = 'pagamento ja confirmado pela equipa: sem follow-ups de venda (a equipa acompanha)';
   } else if (payIdx >= 0 && (pdfIdx < 0 || payIdx < pdfIdx)) {
     // Ja estava a pagar com um dia marcado (ex.: sincronizacao "paga 2026-11-30"): mantem o dia.
     const keep = st.step === 'paying' && st.payFollow && !st.payFollow.sent ? st.payFollow : null;
@@ -2009,14 +2180,33 @@ export async function handBackToLeiz(workspaceId: string, contactId: string, lea
       summary = `continua no passo "${st.step}"`;
     }
   }
+  // Nunca voltar a apresentacao a quem ja falou connosco (auditoria 01/12: clientes
+  // e estudantes a pagar receberam outra vez "O meu nome e Sherone...").
+  if (st.step === 'start' && outs.length) {
+    st = { ...st, step: 'diagnosis' };
+    summary += '; ja tinha conversa: continua no diagnostico (sem nova apresentacao)';
+  }
   const keepKey = st.step === 'pdf_sent' || inferredHit;
   // A ultima mensagem nossa e um follow-up do guia enviado a mao: conta como feito.
   CUR = await loadTexts(workspaceId);
   const lastText = outs.find((m) => m.type === 'TEXT');
   const fuHit = lastText && lastText.createdAt.getTime() === outs[0]?.createdAt.getTime() ? matchFuKey(lastText.content || '') : null;
   if (fuHit) summary += `; o follow-up ${fuHit.n} de 3 da etapa já foi feito à mão`;
+  // Depois dos pacotes: os contactos da regua ja enviados (pela Sherone ou a mao,
+  // ex.: os 62 de 01/12) contam; a regua continua no contacto seguinte em vez de
+  // recomecar ou passar aos follow-ups do pacote.
+  let regua: LeizProState['regua'] = null;
+  if (st.step === 'pdf_sent' && pdfIdx >= 0) {
+    const REGUA_RE = /j[aá] decidiste com qual pacote|lembrei-me de ti|se agora n[aã]o for o momento|diz-me s[oó] "agora n[aã]o"|n[aã]o te vou (incomodar|insistir) mais/i;
+    const sentAfter = outs.slice(0, pdfIdx).filter((m) => REGUA_RE.test(m.content || ''));
+    if (sentAfter.length) {
+      const first = sentAfter[sentAfter.length - 1].createdAt; // mais antigo (outs vem do mais recente)
+      regua = { startAt: first.toISOString(), sent: Math.min(sentAfter.length, REGUA_DAYS.length) };
+      summary += `; regua: ${regua.sent} de ${REGUA_DAYS.length} contactos ja enviados`;
+    }
+  }
   const next: LeizProState = {
-    ...st, retries: 0, fu: fuHit, regua: null,
+    ...st, retries: 0, fu: regua ? null : fuHit, regua,
     ...(keepKey ? {} : { lastKey: null, lastQuestion: null }),
     ...(st.step === 'paying' ? {} : { payFollow: null }),
   };
@@ -2102,6 +2292,8 @@ function nextSendTimeFor(day: Date): Date {
 }
 
 // Passo pela ultima pergunta nossa que corresponde a um texto do guia.
+// Pagamento confirmado numa mensagem nossa.
+const PAID_RE = /\b(pagamento (foi |ja foi )?(validado|confirmado|recebido)|recebemos o (teu )?pagamento|(o teu )?acesso (ja )?(esta |foi |fica )?(activ|ativ|liberad|desbloque)\w*|activamos o teu acesso|ativamos o teu acesso)/i;
 const INFER_KEYS: Array<[TemplateKey, Step]> = [
   ['paymentChannels', 'paying'], ['askPackage', 'pdf_sent'], ['packagesPdf', 'pdf_sent'], ['liked', 'pdf_sent'],
   ['vaccineCommitment', 'ask_commitment'], ['vaccineOnline', 'ask_online'], ['presencial', 'ask_online'],
@@ -2110,8 +2302,24 @@ const INFER_KEYS: Array<[TemplateKey, Step]> = [
 ];
 // Pedaco caracteristico da pergunta final de um texto do guia. Procura nos textos
 // do painel e nos originais (a equipa copia muitas vezes o original).
+// Textos antigos do guia, para reconhecer mensagens enviadas antes das mudancas.
+const LEGACY_PROBES: Partial<Record<TemplateKey, string[]>> = {
+  vaccineCommitment: ['estas mesmo comprometido'],
+  fuCommit1: ['estas pronto a para dar o teu melhor', 'estas pronto para dar o teu melhor'],
+  fuCommit3: ['quando estiveres pronto'],
+  reguaContact1: ['estive a ajudar uma estudante que tambem vai fazer'],
+  isFree: ['o capitulo 1 de todas as disciplinas e gratis com videos'],
+  // Textos do painel em uso (tratamento por "voce", 726 conversas de 01/12).
+  greeting: ['posso saber o seu nome e para que universidade', 'posso saber qual e o teu nome', 'posso saber o teu nome'],
+  askNameOnly: ['e qual e o seu nome', 'e qual e o teu nome'],
+  askUniCourse: ['e para que universidade e curso pretende', 'e para que universidade pretende'],
+  askCourse: ['e para que curso pretende candidatar', 'e para que curso te vais candidatar'],
+  packagesPdf: ['posso falar contigo amanha as', 'posso falar contigo hoje as', 'caso tenha alguma duvida pode deixar ficar', 'assim que confirmes com qual dos pacotes'],
+  notNow: ['falamos hoje as', 'falamos amanha as', 'nesse dia falo contigo para ver como estas', 'para ver como estas'],
+  accountHelp: ['agora e so abrir o link e tocar em', 'manda me um print quando chegares'],
+};
 function templateProbes(key: TemplateKey): string[] {
-  const out = new Set<string>();
+  const out = new Set<string>(LEGACY_PROBES[key] || []);
   for (const src of [CUR, T]) {
     const parts = src[key] as readonly string[] | undefined;
     if (!parts?.length) continue;
@@ -2190,6 +2398,10 @@ export async function notifyHandoff(workspaceId: string, contactId: string, sugg
   const name = [contact?.firstName, contact?.lastName].filter(Boolean).join(' ') || 'um estudante';
   const notify = (suggestion.actionPayload as any)?.notify as string | undefined;
   const reason = notify || String(suggestion.reasoning || '').split(/ Passo |\. Intencao/)[0].slice(0, 200);
+  // Quem quer comprar, diz que pagou ou tem o acesso trancado: URGENTE (auditoria
+  // 01/12: "Quero ficar com o acesso completo" ficou 14 dias sem resposta).
+  const urgent = /ja pagou|pagamento|pagar|comprovativo|nao abriu|trancad|acesso|chamada|URGENTE|escolheu o pacote|quer comprar/i.test(reason);
+  const tag = urgent ? 'URGENTE: ' : '';
   const recipients = await prisma.user.findMany({
     where: { workspaceId, role: { in: ['OWNER', 'ADMIN', 'MANAGER'] }, isActive: true },
     select: { id: true },
@@ -2198,7 +2410,7 @@ export async function notifyHandoff(workspaceId: string, contactId: string, sugg
   await prisma.notification.createMany({
     data: recipients.map((r) => ({
       userId: r.id,
-      title: notify ? `Sherone: ${name} precisa da equipa` : `Sherone passou a conversa de ${name}`,
+      title: `${tag}${notify ? `Sherone: ${name} precisa da equipa` : `Sherone passou a conversa de ${name}`}`,
       body: reason || 'A conversa precisa de uma pessoa da equipa.',
       type: 'leizpro_handoff',
       link: '/inbox',
@@ -2213,11 +2425,46 @@ export async function notifyHandoff(workspaceId: string, contactId: string, sugg
       const num = c?.whatsapp || c?.phone || '';
       const { sendWhatsAppToDestination } = await import('../dailyTaskDigest');
       await sendWhatsAppToDestination(ws, phone,
-        `🔔 *Sherone precisa de ti*\n👤 ${name}${num ? ` (${num})` : ''}\n📝 ${reason || 'A conversa precisa de uma pessoa da equipa.'}\n\nAbre o Klaru > Mensagens para responder.`);
+        `${urgent ? '🚨 *URGENTE* ' : '🔔 '}*Sherone precisa de ti*\n👤 ${name}${num ? ` (${num})` : ''}\n📝 ${reason || 'A conversa precisa de uma pessoa da equipa.'}\n\nAbre o Klaru > Mensagens para responder.`);
     }
   } catch (e: any) {
     console.error('[leizpro] aviso por WhatsApp falhou:', e?.message || e);
   }
+}
+
+// Conversas passadas a equipa ha mais de 30 minutos sem resposta (das 7h as 21h
+// de Maputo): um segundo aviso, uma so vez (auditoria 01/12: cerca de 49
+// conversas ficaram horas a espera da equipa).
+export async function remindStaleHandoffs(now = new Date()): Promise<number> {
+  const h = new Date(now.getTime() + 2 * 3600_000).getUTCHours();
+  if (h < 7 || h >= 21) return 0;
+  const rows = await prisma.aiSalesSuggestion.findMany({
+    where: {
+      modelUsed: { startsWith: 'leizpro' }, action: 'handoff',
+      createdAt: { lte: new Date(now.getTime() - 30 * 60_000), gte: new Date(now.getTime() - 12 * 3600_000) },
+    },
+    orderBy: { createdAt: 'desc' }, take: 200,
+    select: { id: true, workspaceId: true, contactId: true, createdAt: true, reasoning: true, actionPayload: true },
+  });
+  let n = 0;
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (seen.has(r.contactId)) continue;
+    seen.add(r.contactId);
+    if ((r.actionPayload as any)?.reminded) continue;
+    const answered = await prisma.message.findFirst({
+      where: { contactId: r.contactId, direction: 'OUTBOUND', isInternal: false, createdAt: { gt: r.createdAt } }, select: { id: true },
+    });
+    if (answered) continue;
+    const mins = Math.round((now.getTime() - r.createdAt.getTime()) / 60_000);
+    const why = String(r.reasoning || '').split(/ Passo |\. Intencao/)[0].slice(0, 160);
+    await notifyHandoff(r.workspaceId, r.contactId, {
+      reasoning: r.reasoning, actionPayload: { notify: `à espera de resposta há ${mins >= 90 ? `${Math.round(mins / 60)} h` : `${mins} min`}: ${why}` },
+    }).catch(() => {});
+    await prisma.aiSalesSuggestion.update({ where: { id: r.id }, data: { actionPayload: { ...((r.actionPayload as any) || {}), reminded: now.toISOString() } as any } });
+    n += 1;
+  }
+  return n;
 }
 
 // Gera a sugestao da Leiz Pro. Devolve o mesmo formato que generateSalesSuggestion
@@ -2377,8 +2624,19 @@ export async function absorbTeamMessages(workspaceId: string, contactId: string,
   });
   const r = await handBackToLeiz(workspaceId, contactId, leadId, null);
   // Dia combinado numa mensagem da equipa (ou na resposta do estudante a ela).
-  const DAY_RE = /amanh|hoje|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|\b\d{1,2}\s*(h|horas)\b/i;
-  const withDay = teamMsgs.find((m) => DAY_RE.test(m.content || ''));
+  // So conta uma marcacao: um dia com hora ("amanha as 18h", "quarta as 10h") ou
+  // um verbo de marcacao ("falamos amanha", "ficamos com quarta"). Os textos da
+  // regua e do guia ("Hoje estive a ajudar uma estudante...") nao sao marcacoes
+  // (auditoria 01/12: reiniciavam a regua ou saltavam contactos).
+  const DAY_RE = /amanh|hoje|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo/i;
+  const HOUR_RE = /\b\d{1,2}\s*(h|horas)\b|\bàs? \d{1,2}\b/i;
+  const BOOK_RE = /\b(falamos|falo contigo|ligo|ligamos|combinad[oa]|ficamos|marcad[oa]|volto a falar|voltamos a falar|pode ser|posso falar contigo|te ligo|contacto)\b/i;
+  const GUIDE_RE = /estive a ajudar|lembrei-me de ti|já decidiste com qual pacote|canais de pagamento/i;
+  const withDay = teamMsgs.find((m) => {
+    const c = m.content || '';
+    if (GUIDE_RE.test(c) || !DAY_RE.test(c)) return false;
+    return HOUR_RE.test(c) || BOOK_RE.test(c);
+  });
   if (!withDay) return r.summary;
   let tc = parseTimeChoice(withDay.content || '', null, withDay.createdAt);
   if (tc.kind === 'day_only') tc = parseTimeChoice(`${withDay.content} as 18h`, null, withDay.createdAt);

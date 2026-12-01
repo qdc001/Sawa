@@ -227,7 +227,10 @@ const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 export function splitForTemplate(text: string, firstName: string | null): [string, string] {
-  const name = (firstName || '').trim().split(/\s+/)[0] || '';
+  // Nome do perfil do WhatsApp so se parecer um nome de pessoa (auditoria 01/12:
+  // "Olá, Manuel_Znerd!", "Olá, ameliacossa757!"). Senao, "tudo bem?".
+  const raw = (firstName || '').trim().split(/\s+/)[0] || '';
+  const name = /^[A-ZÀ-Ý][a-zà-ÿ'-]{1,19}$/.test(raw) ? raw : '';
   const fallback1 = name ? `${name}!` : 'tudo bem?';
   let t = String(text || '').trim();
   const g = t.match(/^(ol[aá]|oi|bom dia|boa tarde|boa noite)(?=[\s,!.])\s*,?\s*/iu);
