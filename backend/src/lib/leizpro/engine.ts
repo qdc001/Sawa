@@ -20,7 +20,7 @@
 
 import prisma from '../prisma';
 import {
-  T, PDF_MARK, SUPER_NERD_PRICES, EXTRA_SUBJECT_PRICE, PACKAGES, AVAILABLE_SUBJECTS, IN_PRODUCTION_SUBJECTS, type TemplateKey,
+  T, PDF_MARK, SPLIT_MARK, SUPER_NERD_PRICES, EXTRA_SUBJECT_PRICE, PACKAGES, AVAILABLE_SUBJECTS, IN_PRODUCTION_SUBJECTS, type TemplateKey,
 } from './guide';
 import { loadTexts, type Texts } from './texts';
 import { subjectListOnly, findSubjects, NOT_YES } from './understand';
@@ -148,7 +148,7 @@ function fill(parts: readonly string[], st: LeizProState, vars: Record<string, s
 
 // Bloqueia mensagens com campos por preencher ("O que NUNCA dizer" do guia).
 export function hasPlaceholders(parts: string[]): boolean {
-  return parts.some((p) => p.trim() !== PDF_MARK && /\[[A-ZÁÉÍÓÚÂÊÔÃÕÇ ]{3,}\]|\{[a-z_0-9]+\}/.test(p));
+  return parts.some((p) => p.trim() !== PDF_MARK && p.trim() !== SPLIT_MARK && /\[[A-ZÁÉÍÓÚÂÊÔÃÕÇ ]{3,}\]|\{[a-z_0-9]+\}/.test(p));
 }
 
 // ---- Decisao ----------------------------------------------------------------
@@ -471,7 +471,9 @@ function giveCode(st: LeizProState, why: string): Decision {
   const s2 = withSlot(st, true);
   const marks = { codigo: st.refCode || CODE_MARK, link: LINK_MARK };
   const d = say('ambYes', s2, 'followup', why, marks);
-  d.parts = [...d.parts, ...fill(CUR.ambReady, s2, { ...vars(s2), ...marks })];
+  // A mensagem para reencaminhar sai sozinha (01/12: chegava colada a explicacao
+  // e o estudante reencaminhava tudo, com "Vou mandar-te a mensagem a seguir").
+  d.parts = [...d.parts, SPLIT_MARK, ...fill(CUR.ambReady, s2, { ...vars(s2), ...marks })];
   return d;
 }
 
@@ -1190,7 +1192,7 @@ export function needsSecondOpinion(st: LeizProState, u: Understanding, d: Decisi
 
 function optionText(d: Decision): string {
   if (d.action === 'handoff') return 'PASSAR A CONVERSA A EQUIPA (nao responder nada)';
-  return d.parts.map((p) => (p.trim() === PDF_MARK ? '[envia o PDF dos pacotes]' : p)).join(' || ').replace(/\s+/g, ' ').slice(0, 900);
+  return d.parts.filter((p) => p.trim() !== SPLIT_MARK).map((p) => (p.trim() === PDF_MARK ? '[envia o PDF dos pacotes]' : p)).join(' || ').replace(/\s+/g, ' ').slice(0, 900);
 }
 
 // Resposta escrita pelo Gemini quando nenhum texto do guia serve:
@@ -1435,12 +1437,22 @@ export async function runTurn(state: LeizProState, text: string, workspaceId?: s
   }
   // Falou de uma disciplina ainda em producao (guia: "A de [DISCIPLINA EM FALTA]
   // ainda nao esta disponivel. Estamos a preparar o conteudo.").
+  // 01/12 (Enoqueta): "A de Geografia ainda nao esta disponivel" saiu ANTES de
+  // "Boa, Enoqueta!", no diagnostico, so porque o curso dela e Geografia. No
+  // diagnostico/conexao nao se avisa (os canais de pagamento ja avisam); nunca
+  // quando a disciplina e o proprio curso; e o aviso vem depois da saudacao.
+  const course = norm(d.next.course || state.course || '');
   const prodSubjects = [...new Set([...(u.missingSubjects || []), ...findSubjects(text).missing])]
-    .filter((s) => (IN_PRODUCTION_SUBJECTS as readonly string[]).includes(s));
-  if (prodSubjects.length && (d.action === 'send_text' || d.action === 'send_pdf')
-    && !d.parts.some((p) => /ainda n[aã]o est[aá] dispon/i.test(p))) {
-    const lst = prodSubjects.length === 1 ? `A de ${prodSubjects[0]} ainda não está disponível` : `As de ${prodSubjects.join(' e ')} ainda não estão disponíveis`;
-    d.parts = [`${lst}. Estamos a preparar o conteúdo.`, ...d.parts];
+    .filter((s) => (IN_PRODUCTION_SUBJECTS as readonly string[]).includes(s))
+    .filter((s) => !course.includes(norm(s)));
+  const collecting = ['start', 'diagnosis', 'connection'].includes(state.step) || ['diagnosis', 'connection', 'ask_online'].includes(d.next.step);
+  if (prodSubjects.length && !collecting && (d.action === 'send_text' || d.action === 'send_pdf')
+    && !d.parts.some((p) => /ainda n[aã]o est[aá] dispon|em produ[cç][aã]o/i.test(p))) {
+    const lst = prodSubjects.length === 1 ? `o conteúdo de ${prodSubjects[0]} ainda não está disponível` : `o conteúdo de ${prodSubjects.join(' e ')} ainda não está disponível`;
+    const note = `Só uma nota: ${lst}. Estamos a prepará-lo.`;
+    // Depois da saudacao curta; senao antes da pergunta final; com uma so parte, no inicio.
+    const at = d.parts.length <= 1 ? 0 : d.parts[0].length < 60 ? 1 : d.parts.length - 1;
+    d.parts = [...d.parts.slice(0, at), note, ...d.parts.slice(at)];
   }
   // Nunca a mesma pergunta pela 3.a vez (auditoria 01/12: "1 mes ou 2 meses?"
   // saiu 4 vezes e a estudante perguntou "Isso e burla?"). A equipa responde.

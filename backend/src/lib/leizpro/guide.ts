@@ -29,6 +29,9 @@ export const SITE = 'znerd.heysawa.com';
 
 // Marcador do PDF dos pacotes dentro de uma mensagem.
 export const PDF_MARK = '<<PDF>>';
+// Parte so com esta marca: o que vem a seguir sai numa mensagem separada do
+// WhatsApp (ex.: a mensagem para reencaminhar aos colegas, 01/12).
+export const SPLIT_MARK = '<<SEPARAR>>';
 
 // Modo Super Nerd (v26): 1 ou 2 disciplinas, 1 ou 2 meses; cada disciplina a
 // mais +150 (1 mes) ou +320 (2 meses).

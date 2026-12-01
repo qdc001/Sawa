@@ -54,6 +54,10 @@ export function joinParts(parts: string[]): string[] {
       if (buf.length) out.push(buf.join('\n\n'));
       buf = [];
       out.push(p);
+    } else if (p.trim() === '<<SEPARAR>>') {
+      // Marca de mensagem separada (ex.: a mensagem para reencaminhar): nao e enviada.
+      if (buf.length) out.push(buf.join('\n\n'));
+      buf = [];
     } else if (p.trim()) buf.push(p.trim());
   }
   if (buf.length) out.push(buf.join('\n\n'));
@@ -107,7 +111,7 @@ export async function dispatchSalesParts(opts: {
   // sair um modelo, e depois dele nada ate o contacto responder. Junta-se o
   // texto numa so mensagem e os ficheiros ficam para quando ele responder.
   if (await cloudPrimary(workspaceId) && !(await windowOpenFor(contactId))) {
-    const text = parts.filter((p) => p.trim() !== '<<PDF>>').join(' ').trim();
+    const text = parts.filter((p) => p.trim() !== '<<PDF>>' && p.trim() !== '<<SEPARAR>>').join(' ').trim();
     if (productFiles.length || parts.some((p) => p.trim() === '<<PDF>>')) {
       console.log(`[dispatch] janela fechada: ${productFiles.length} ficheiro(s) nao enviado(s) para ${contactId}`);
     }
@@ -127,6 +131,15 @@ export async function dispatchSalesParts(opts: {
         if (fail) return fail;
       }
       continue;
+    }
+    // A mesma mensagem ja saiu para este contacto ha menos de 15 minutos (duas
+    // mensagens seguidas do estudante geravam duas respostas iguais: 8 casos ate 01/12).
+    if (leiz) {
+      const dup = await prisma.message.findFirst({
+        where: { contactId, direction: 'OUTBOUND', isInternal: false, content: text, createdAt: { gte: new Date(Date.now() - 15 * 60_000) }, NOT: { status: 'FAILED' } },
+        select: { id: true },
+      });
+      if (dup) { console.log(`[dispatch] mensagem igual ha menos de 15 min: nao repete (${contactId})`); continue; }
     }
     if (leiz) await waitSendSlot(workspaceId, contactId, 'text');
     // Presence: "a escrever" + pausa proporcional ao texto.

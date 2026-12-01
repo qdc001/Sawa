@@ -134,6 +134,16 @@ async function main() {
     ok(u.intent === 'gratis', '"Quero testar antes" -> capitulo 1 gratis (nao os canais de pagamento)', u.intent);
   }
 
+  {
+    const st: LeizProState = { ...INITIAL_STATE, step: 'diagnosis', name: 'Enoqueta', university: 'UP', lastKey: 'askCourse', lastQuestion: 'askCourse' };
+    const d = (await runTurn(st, 'Geografia')).d;
+    ok(!/ainda n[aã]o est[aá] dispon/i.test(d.parts.join(' ')), 'curso Geografia no diagnostico: sem aviso de disciplina em producao', d.parts.join(' / '));
+    const st2: LeizProState = { ...B, step: 'sn_choice', lastKey: 'superNerdAsk', lastQuestion: 'superNerdAsk' };
+    const d2 = (await runTurn(st2, 'Quero Inglês e Português')).d;
+    const i = d2.parts.findIndex((p) => /em produ|ainda n[aã]o est/i.test(p));
+    ok(i < 0 || !/^(Olá|Ola|Boa|Prazer|Óptimo|Certo|Combinado)\b/.test(d2.parts[i + 1] || ''), 'aviso de disciplina em producao nunca antes da saudacao', d2.parts.join(' / '));
+  }
+
   console.log('\n== Audio ==');
   {
     const st: LeizProState = { ...B, step: 'connection', lastKey: 'connection', lastQuestion: 'connection' };
