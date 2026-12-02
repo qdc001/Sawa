@@ -13,13 +13,17 @@ const MARK = 'Régua Leiz Pro';
 const DAYS = [0, 3, 9];
 const TITLES = ['Régua 1/3: perguntar qual pacote', 'Régua 2/3: espaço para um "agora não"', 'Régua 3/3: despedida'];
 
-export async function syncReguaTasks(workspaceId: string, contactId: string, st: LeizProState): Promise<void> {
+// paused: a regua esta parada por agora (o estudante escreveu e espera resposta, a
+// equipa escreveu por ultimo, ou a nossa ultima mensagem nao e dos pacotes): as
+// tarefas por fazer saem e voltam a ser criadas se a regua retomar (01/12: 158
+// tarefas atrasadas que ninguem ia fazer).
+export async function syncReguaTasks(workspaceId: string, contactId: string, st: LeizProState, paused = false): Promise<void> {
   try {
     const existing = await prisma.task.findMany({
       where: { contactId, description: { contains: MARK } },
       select: { id: true, status: true, description: true },
     });
-    const active = st.regua && st.step === 'pdf_sent' ? st.regua : null;
+    const active = !paused && st.regua && st.step === 'pdf_sent' ? st.regua : null;
 
     // Regua parada: apagar as que faltam (as concluidas ficam no historico).
     if (!active) {
@@ -35,7 +39,8 @@ export async function syncReguaTasks(workspaceId: string, contactId: string, st:
 
     // So conta como feito o contacto que foi mesmo enviado ao estudante.
     const { reguaSentCount } = await import('./pipeline');
-    const sentCount = await reguaSentCount(contactId, active.startAt);
+    // Tambem os contactos enviados a mao pela equipa (contados no estado ao devolver a Leiz).
+    const sentCount = Math.max(await reguaSentCount(contactId, active.startAt), active.sent || 0);
     let assignee: string | null = null;
     let leadId: string | null = null;
     const contact = await prisma.contact.findUnique({ where: { id: contactId }, select: { firstName: true, lastName: true } });
@@ -82,13 +87,13 @@ export async function syncReguaTasks(workspaceId: string, contactId: string, st:
 // Tarefa "Follow-up de pagamento": criada quando escolhe o pacote, concluida
 // quando o follow-up e enviado, apagada se pagar/sair do passo de pagamento.
 const PAY_MARK = 'Pagamento Leiz Pro';
-export async function syncPayTask(workspaceId: string, contactId: string, st: LeizProState): Promise<void> {
+export async function syncPayTask(workspaceId: string, contactId: string, st: LeizProState, paused = false): Promise<void> {
   try {
     const existing = await prisma.task.findMany({
       where: { contactId, description: { contains: PAY_MARK } },
-      select: { id: true, status: true, description: true },
+      select: { id: true, status: true, description: true, createdAt: true },
     });
-    const active = st.step === 'paying' && st.payFollow && !st.payFollow.skip ? st.payFollow : null;
+    const active = !paused && st.step === 'paying' && st.payFollow && !st.payFollow.skip ? st.payFollow : null;
     if (!active) {
       const pending = existing.filter((t) => t.status !== 'COMPLETED').map((t) => t.id);
       if (pending.length) await prisma.task.deleteMany({ where: { id: { in: pending } } });
@@ -101,7 +106,13 @@ export async function syncPayTask(workspaceId: string, contactId: string, st: Le
     if (stale.length) await prisma.task.deleteMany({ where: { id: { in: stale } } });
     const t = existing.find((x) => x.description?.includes(tag));
     const { paySentAt } = await import('./pipeline');
-    const sent = await paySentAt(contactId);
+    // Tambem conta a pergunta do pagamento feita a mao pela equipa depois da tarefa.
+    const manual = t ? await prisma.message.findFirst({
+      where: { contactId, direction: 'OUTBOUND', isInternal: false, createdAt: { gt: t.createdAt }, NOT: { status: 'FAILED' },
+        OR: [{ content: { contains: 'pagamento', mode: 'insensitive' } }, { content: { contains: 'comprovativo', mode: 'insensitive' } }] },
+      select: { id: true },
+    }) : null;
+    const sent = (await paySentAt(contactId)) || !!manual;
     // Reactivacao: o pagamento fica marcado como feito sem follow-up de pagamento
     // (a proxima mensagem e a Reactivacao), por isso nao ha tarefa de pagamento.
     const reactivation = active.sent && !sent;

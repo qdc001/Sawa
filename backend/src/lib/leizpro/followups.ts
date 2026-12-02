@@ -371,8 +371,24 @@ export async function runLeizProFollowups(io: any): Promise<void> {
         }
         const st = await loadState(r.workspaceId, r.contactId);
         // Tarefas da regua (cria as que faltam a quem ja estava na regua).
+        // Regua/pagamento parados por agora: estudante a espera de resposta, equipa a
+        // escrever, ou a nossa ultima mensagem nao e dos pacotes -> sem tarefas atrasadas.
+        {
+          const lastAny = await prisma.message.findFirst({ where: { contactId: r.contactId, isInternal: false }, orderBy: { createdAt: 'desc' }, select: { direction: true, createdAt: true } });
+          // "Sim" ao dia combinado (a Sherone decidiu nao responder) nao e estar a espera.
+          const handledIn = lastAny?.direction === 'INBOUND' && !!(await prisma.aiSalesSuggestion.findFirst({
+            where: { contactId: r.contactId, modelUsed: { startsWith: 'leizpro' }, action: 'wait', status: 'APPROVED', createdAt: { gte: lastAny.createdAt } }, select: { id: true },
+          }));
+          const lo = await prisma.message.findFirst({
+            where: { contactId: r.contactId, direction: 'OUTBOUND', isInternal: false, NOT: { status: 'FAILED' } },
+            orderBy: { createdAt: 'desc' }, select: { content: true, type: true },
+          });
+          const waiting = (lastAny?.direction === 'INBOUND' && !handledIn) || (await teamTookOver(r.contactId));
+          const reguaOff = waiting || !lo || (lo.type !== 'DOCUMENT' && !lastOutFitsStage('package', lo.content || ''));
+          await syncReguaTasks(r.workspaceId, r.contactId, st, reguaOff);
+          if (st.step === 'paying' && waiting) await syncPayTask(r.workspaceId, r.contactId, st, true);
+        }
         if (st.regua && st.step === 'pdf_sent') {
-          await syncReguaTasks(r.workspaceId, r.contactId, st);
           // "Régua n" so quando o contacto foi mesmo enviado (aprovado ou automatico).
           await syncReguaStage(r.workspaceId, r.contactId, st);
         }
