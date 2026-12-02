@@ -499,6 +499,17 @@ export async function maybeTriggerSalesSuggestion(opts: {
       select: { aiSalesEnabled: true, aiSalesEnabledConversationIds: true, aiSalesDisabledConversationIds: true, aiSalesMode: true, aiSalesHandoffTriggers: true },
     });
     if (!ws) return;
+    // Mensagem da pessoa da equipa que recebe os avisos ("OK 1234", "NAO 1234",
+    // "EDITAR 1234 ..."): trata a decisao e a Leiz nunca lhe responde (02/12).
+    {
+      const lz = await import('./leizpro/engine');
+      if (await lz.isHandoffContact(opts.workspaceId, opts.contactId)) {
+        const txt = opts.triggerMessageContent ?? (opts.triggerMessageId
+          ? (await prisma.message.findUnique({ where: { id: opts.triggerMessageId }, select: { content: true } }))?.content || '' : '');
+        await lz.handleTeamReply(opts.workspaceId, txt || '', opts.io).catch((e: any) => console.error('[leizpro] resposta da equipa falhou:', e?.message || e));
+        return;
+      }
+    }
     const enabledIds = Array.isArray(ws.aiSalesEnabledConversationIds)
       ? (ws.aiSalesEnabledConversationIds as any[]).filter((x) => typeof x === 'string')
       : [];

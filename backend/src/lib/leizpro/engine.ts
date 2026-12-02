@@ -1086,11 +1086,13 @@ async function recentHistory(contactId: string): Promise<string[]> {
   const rows = await prisma.message.findMany({
     where: { contactId, isInternal: false, createdAt: { lte: lastOut.createdAt } },
     orderBy: { createdAt: 'desc' },
-    take: 8,
+    // 02/12 (opcao A): a supervisora ve a conversa quase toda (antes 8 mensagens x 220
+    // caracteres: respondia sem saber o que ja se tinha dito).
+    take: 30,
     select: { direction: true, content: true, type: true },
   });
   return rows.reverse().map((m) => {
-    const body = (m.content || (m.type !== 'TEXT' ? `[${m.type}]` : '')).replace(/\s+/g, ' ').trim().slice(0, 220);
+    const body = (m.content || (m.type !== 'TEXT' ? `[${m.type}]` : '')).replace(/\s+/g, ' ').trim().slice(0, 700);
     return `${m.direction === 'INBOUND' ? 'Estudante' : 'Zona Nerd'}: ${body}`;
   }).filter((l) => !l.endsWith(': '));
 }
@@ -1191,8 +1193,22 @@ const QUESTION_INTENTS: Intent[] = [
 
 // A Leiz so responde sozinha quando tem a certeza: uma regra testada reconheceu
 // uma mensagem curta e simples. Tudo o resto (devolve o motivo) vai ao Gemini.
+// Passagens a equipa que nao precisam de leitura: so uma pessoa responde.
+const SENSITIVE_HANDOFF = /URGENTE|desconfia|ja pagou|comprovativo|confirmar o pagamento|agressiv|manipular|mandou um link|numero errado|valor errado|nao abriu|pede uma chamada|imagem|documento|audio|IA ou com uma pessoa|motivo serio/i;
+
+// 02/12: a Leiz LE SEMPRE a mensagem inteira (com a conversa toda) antes de
+// responder. As regras dao as opcoes do guia e os limites; o Gemini decide. Antes
+// so lia quando a regra nao tinha certeza, e a regra guiava-se por palavras
+// soltas ("boa tarde" lido como "a tarde", "percebi, mas tenho uma questao" como sim).
 export function needsSecondOpinion(st: LeizProState, u: Understanding, d: Decision, rawText: string): string | null {
   if (!/[A-Za-zÀ-ÿ]{2,}/.test(rawText.replace(/\[(IMAGE|VIDEO|DOCUMENT|AUDIO)\]/g, ''))) return null; // so media/emoji
+  if (st.step === 'handoff') return null;
+  if (d.action === 'handoff' && SENSITIVE_HANDOFF.test(d.reason)) return null;
+  return ruleDoubt(st, u, d, rawText) || `leitura da mensagem inteira (a regra leu "${u.intent}")`;
+}
+
+// Porque e que a regra, sozinha, podia ter lido mal (fica no registo).
+function ruleDoubt(st: LeizProState, u: Understanding, d: Decision, rawText: string): string | null {
   if (d.action === 'wait') return null;
   if (['start', 'handoff'].includes(st.step)) return null;
   // Resposta a "o que foi mais dificil?": qualquer resposta leva o texto do guia
@@ -1232,6 +1248,7 @@ export function needsSecondOpinion(st: LeizProState, u: Understanding, d: Decisi
 
 function optionText(d: Decision): string {
   if (d.action === 'handoff') return 'PASSAR A CONVERSA A EQUIPA (nao responder nada)';
+  if (d.action === 'wait') return `NAO RESPONDER AGORA (${d.reason.slice(0, 120)})`;
   return d.parts.filter((p) => p.trim() !== SPLIT_MARK).map((p) => (p.trim() === PDF_MARK ? '[envia o PDF dos pacotes]' : p)).join(' || ').replace(/\s+/g, ' ').slice(0, 900);
 }
 
@@ -1313,7 +1330,9 @@ export function checkImprovised(parts: string[], facts: string, context = ''): s
 const SO_SYSTEM = [
   'Es a supervisora da Sherone, assistente de vendas da Zona Nerd (explicacoes online para exames de admissao em Mocambique).',
   'Recebes a conversa, a mensagem nova do estudante e uma lista numerada de respostas possiveis, todas tiradas do guia oficial.',
-  'Escolhe a resposta que responde de forma certa e natural a mensagem nova, no ponto em que a conversa esta.',
+  'Le a mensagem nova INTEIRA, frase a frase, e a conversa antes dela. Nao te guies por palavras soltas: "boa tarde" e um cumprimento, nao "a tarde";',
+  '"percebi, mas tenho uma questao" pede espaco para uma pergunta; "9h e muito cedo" recusa a hora proposta; "ja" pode ser "ja decidi". Repara em tudo o que o estudante disse e perguntou.',
+  'Escolhe a resposta que responde de forma certa e natural a mensagem nova, no ponto em que a conversa esta. Se o estudante fez uma pergunta, a resposta tem de lhe responder.',
   'Prefere respostas que seguem a etapa actual; nao saltes para vender o Super Nerd ou outro pacote se o estudante nao pediu.',
   'Escolhe 0 (passar a equipa) quando ha comprovativo ou problema de pagamento que so a equipa confirma, pagamento para o numero errado,',
   'reclamacao, desconfianca (burla, golpe), pedido para falar com uma pessoa, ou assunto que os factos do guia nao respondem.',
@@ -1333,6 +1352,23 @@ const SO_WRITE = [
   'Responde SO com JSON: {"opcao": numero ou "E", "resposta": [texto, ...] (so com "E"), "confianca": "alta"|"media"|"baixa", "nome": texto|null, "universidade": texto|null, "curso": texto|null, "motivo": "uma frase curta"}.',
 ].join(' ');
 
+// Tudo o que sabemos do estudante, numa linha para a supervisora (opcao A, 02/12).
+function studentFacts(st: LeizProState): string {
+  const f: string[] = [];
+  const exam = examList(st);
+  if (exam.length) f.push(`disciplinas do exame=${exam.join(', ')}`);
+  if (st.hardSubject) f.push(`disciplina mais dificil=${st.hardSubject}`);
+  if (st.difficulty) f.push(`o que disse ser dificil="${st.difficulty.slice(0, 120)}"`);
+  if (st.snCount) f.push(`quer ${st.snCount} disciplina(s)`);
+  if (st.snMonths) f.push(`${st.snMonths} mes(es)`);
+  if (st.regua) f.push(`ja recebeu os pacotes; contacto combinado ${st.offered?.[0]?.label || st.regua.startAt}; regua ${st.regua.sent} de 3`);
+  if (st.payFollow?.day) f.push(`disse que paga no dia ${new Date(st.payFollow.day).toLocaleDateString('pt-PT', { timeZone: 'Africa/Maputo' })}`);
+  if (st.paidOnce) f.push('diz que ja pagou');
+  if (st.refCode) f.push(`codigo de convite ${st.refCode}`);
+  if (st.lastKey) f.push(`ultima mensagem do guia enviada=${st.lastKey}`);
+  return f.length ? `Mais sobre o estudante: ${f.join('; ')}.` : '';
+}
+
 export async function secondOpinion(st: LeizProState, u: Understanding, d: Decision, rawText: string, history: string[], why: string):
   Promise<{ d: Decision; so: SecondOpinion }> {
   const so: SecondOpinion = { used: false, why };
@@ -1349,7 +1385,8 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
   const prePackages = ['start', 'diagnosis', 'connection', 'ask_online', 'ask_commitment'].includes(st.step);
   const skipsPackages = (s: string) => ['account_help', 'ambassador', 'followup'].includes(s);
   for (const c of cands) {
-    if (!c.d || c.d.action === 'handoff' || c.d.action === 'wait' || hasPlaceholders(c.d.parts)) continue;
+    if (!c.d || c.d.action === 'handoff' || hasPlaceholders(c.d.parts)) continue;
+    if (c.d.action === 'wait' && c.intent) continue; // so a espera que a regra decidiu
     if (c.intent && prePackages && skipsPackages(c.d.next.step)) continue;
     const key = optionText(c.d);
     if (seen.has(key)) continue;
@@ -1364,6 +1401,7 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
     `Etapa: a equipa acabou de perguntar ${expectingFor(st)}.`,
     stepQuestion ? `Pergunta da etapa (para voltar a ela): ${stepQuestion}` : '',
     `Dados que ja temos: nome=${st.name || '?'}, universidade=${st.university || '?'}, curso=${st.course || '?'}, pacote=${st.pkg || '?'}.`,
+    studentFacts(st),
     history.length ? `Conversa (da mais antiga para a mais recente):\n${history.join('\n')}` : 'Sem conversa anterior.',
     `Mensagem nova do estudante:\n${rawText.slice(0, 1200)}`,
     'Respostas possiveis:',
@@ -1402,6 +1440,7 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
       const bad = so.confidence === 'baixa' ? 'confianca baixa' : checkImprovised(parts, facts, [rawText, ...history.slice(-6)].join(' '));
       if (bad) {
         so.rejected = bad;
+        (so as any).draft = parts;
         // Antes de passar a equipa: se a regra tinha uma resposta do guia, usa-a.
         if (d.action !== 'handoff' && d.action !== 'wait' && !hasPlaceholders(d.parts)) {
           return { d: { ...d, reason: `${d.reason} [Gemini escreveu, mas nao passou na verificacao (${bad}): fica a resposta do guia]` }, so };
@@ -1433,7 +1472,12 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
     }
     const n = Number(raw);
     so.choice = Number.isInteger(n) && n >= 0 && n <= options.length ? n : 0;
-    if (so.choice === 0 || so.confidence === 'baixa') {
+    if (so.choice === 0) {
+      return { d: handoff(st, `a supervisora (Gemini) achou melhor a equipa responder: ${so.motive || 'sem motivo'}`), so };
+    }
+    // Pouca certeza: fica a resposta da regra (se a regra tinha uma); senao a equipa.
+    if (so.confidence === 'baixa') {
+      if (d.action !== 'handoff' && !ruleDoubt(st, u, d, rawText)) return { d: { ...d, reason: `${d.reason} [Gemini com pouca certeza: fica a regra]` }, so };
       return { d: handoff(st, `a supervisora (Gemini) achou melhor a equipa responder: ${so.motive || 'sem motivo'}`), so };
     }
     const pick = options[so.choice - 1];
@@ -1485,8 +1529,9 @@ export async function runTurn(state: LeizProState, text: string, workspaceId?: s
   if (why) {
     if (gemini) {
       ({ d, so } = await secondOpinion(state, u, d, text, history, why));
-      if (!so.used) {
-        // Gemini indisponivel (ou sem opcoes): le com o modelo local, como antes.
+      // Gemini indisponivel (ou sem opcoes): le com o modelo local, como antes, mas so
+      // quando a regra tinha duvidas (agora o Gemini le todas as mensagens).
+      if (!so.used && ruleDoubt(state, u, d, text)) {
         u = await understand(text, expectingFor(state), slotFor(state), history);
         d = decideChecked(u);
       }
@@ -1515,7 +1560,7 @@ export async function runTurn(state: LeizProState, text: string, workspaceId?: s
   // saiu 4 vezes e a estudante perguntou "Isso e burla?"). A equipa responde.
   if (d.action === 'send_text' && d.parts.length && history.length) {
     const q = flat(d.parts[d.parts.length - 1]).slice(0, 50);
-    const ours = history.filter((l) => l.startsWith('Zona Nerd:')).map(flat);
+    const ours = history.slice(-10).filter((l) => l.startsWith('Zona Nerd:')).map(flat);
     if (q.length >= 20 && ours.filter((l) => l.includes(q)).length >= 2) {
       d = handoff(state, `ia fazer a mesma pergunta pela 3.a vez ("${d.parts[d.parts.length - 1].slice(0, 80)}"): uma pessoa responde`);
     }
@@ -2462,7 +2507,7 @@ export async function withContactLock(contactId: string, fn: () => Promise<void>
 }
 
 // Avisa donos/admins/gestores (passagem para a equipa, ou pagamento a validar).
-export async function notifyHandoff(workspaceId: string, contactId: string, suggestion: { reasoning?: string | null; actionPayload?: any }) {
+export async function notifyHandoff(workspaceId: string, contactId: string, suggestion: { reasoning?: string | null; actionPayload?: any; parts?: any; action?: string; status?: string }) {
   const contact = await prisma.contact.findUnique({ where: { id: contactId }, select: { firstName: true, lastName: true } });
   const name = [contact?.firstName, contact?.lastName].filter(Boolean).join(' ') || 'um estudante';
   const notify = (suggestion.actionPayload as any)?.notify as string | undefined;
@@ -2494,7 +2539,7 @@ export async function notifyHandoff(workspaceId: string, contactId: string, sugg
       const num = c?.whatsapp || c?.phone || '';
       const { sendWhatsAppToDestination } = await import('../dailyTaskDigest');
       await sendWhatsAppToDestination(ws, phone,
-        `${urgent ? '🚨 *URGENTE* ' : '🔔 '}*Sherone precisa de ti*\n👤 ${name}${num ? ` (${num})` : ''}\n📝 ${reason || 'A conversa precisa de uma pessoa da equipa.'}\n\nAbre o Klaru > Mensagens para responder.`);
+        `${urgent ? '🚨 *URGENTE* ' : '🔔 '}*Sherone precisa de ti*\n👤 ${name}${num ? ` (${num})` : ''}\n📝 ${reason || 'A conversa precisa de uma pessoa da equipa.'}${decisionBlock(suggestion)}`);
     }
   } catch (e: any) {
     console.error('[leizpro] aviso por WhatsApp falhou:', e?.message || e);
@@ -2642,6 +2687,16 @@ export async function generateLeizProSuggestion(opts: {
     so?.error ? `Gemini indisponivel (${so.error}): ficou a leitura do modelo local.` : '',
   ].filter(Boolean).join(' ');
 
+  // Aviso a equipa com resposta para decidir no WhatsApp: codigo + rascunho.
+  let code: string | null = null;
+  let draft: { parts: string[]; next: LeizProState } | null = null;
+  if (needsApproval || d.action === 'handoff') code = approvalCode();
+  if (d.action === 'handoff' && !/suicid|risco de vida/i.test(d.reason)) {
+    const dp = (so as any)?.draft as string[] | undefined;
+    const parts = dp?.length ? dp : await writeDraft(state, ref.text, await recentHistory(opts.contactId));
+    if (parts?.length) draft = { parts, next: { ...state, retries: 0 } };
+  }
+
   const suggestion = await prisma.aiSalesSuggestion.create({
     data: {
       workspaceId: opts.workspaceId,
@@ -2652,7 +2707,7 @@ export async function generateLeizProSuggestion(opts: {
       action,
       productId,
       productFileIds: productFileIds as any,
-      actionPayload: { leizpro: d.next, understood: { ...u }, ...(so ? { secondOpinion: so } : {}), ...(d.improvised ? { improvised: true } : {}), ...(d.notify ? { notify: d.notify } : {}) } as any,
+      actionPayload: { leizpro: d.next, understood: { ...u }, ...(so ? { secondOpinion: so } : {}), ...(d.improvised ? { improvised: true } : {}), ...(d.notify ? { notify: d.notify } : {}), ...(code ? { code } : {}), ...(draft ? { draft } : {}) } as any,
       reasoning,
       principlesUsed: [] as any,
       modelUsed: `leizpro:${so?.used ? vertexModel() : (u.modelUsed || 'regras')}`,
@@ -2673,6 +2728,17 @@ export { LEIZPRO_MODEL, AVAILABLE_SUBJECTS };
 export async function referralMessage(workspaceId: string, key: TemplateKey, name: string | null, v: Record<string, string>): Promise<string[]> {
   CUR = await loadTexts(workspaceId);
   return fill(CUR[key], { ...INITIAL_STATE, name }, v);
+}
+
+// Texto a decidir no WhatsApp (a resposta por aprovar, ou o rascunho da passagem).
+function decisionBlock(s: { actionPayload?: any; parts?: any; action?: string; status?: string }): string {
+  const p = s.actionPayload || {};
+  const code = p.code as string | undefined;
+  const pending = s.status === 'PENDING' && s.action !== 'handoff' && Array.isArray(s.parts) ? (s.parts as string[]).filter((x) => typeof x === 'string' && x.trim() && !x.startsWith('<<')) : [];
+  const text = pending.length ? pending : (p.draft?.parts || []);
+  if (!code) return '\n\nAbre o Klaru > Mensagens para responder.';
+  const body = text.length ? `\n\n💬 *${pending.length ? 'Resposta à espera de aprovação' : 'Resposta que eu proponho'}:*\n${text.join('\n\n')}` : '\n\n(Sem resposta proposta.)';
+  return `${body}\n\nResponde aqui:\n${text.length ? `*OK ${code}* = envia\n` : ''}*EDITAR ${code}* e o texto novo = envia o teu texto\n*NAO ${code}* = não envia nada`;
 }
 
 // ---- Mensagens da equipa (28/11) -------------------------------------------------
@@ -2730,4 +2796,126 @@ export async function absorbTeamMessages(workspaceId: string, contactId: string,
     await syncPayTask(workspaceId, contactId, st);
   }
   return `${r.summary}; próximo contacto ${label}`;
+}
+
+// ---- Aprovar pelo WhatsApp (02/12) ------------------------------------------------
+// O aviso "Sherone precisa de ti" leva a resposta proposta (por aprovar, ou um
+// rascunho quando passa a equipa) e um codigo de 4 digitos. A pessoa da equipa
+// responde no WhatsApp "OK 1234", "NAO 1234" ou "EDITAR 1234 <texto>".
+export function approvalCode(): string {
+  return String(1000 + Math.floor(Math.random() * 9000));
+}
+
+// Rascunho para a equipa rever quando a Leiz passa a conversa (uma pessoa decide).
+export async function writeDraft(st: LeizProState, rawText: string, history: string[]): Promise<string[] | null> {
+  if (!vertexEnabled()) return null;
+  try {
+    const system = [
+      SO_SYSTEM,
+      'Desta vez uma pessoa da equipa vai rever a tua resposta antes de ela sair.',
+      'Escreve a melhor resposta para a mensagem nova: 1 a 3 mensagens curtas de WhatsApp, em portugues de Mocambique, tratando por tu, no tom da Sherone (simpatica, directa, um emoji no maximo).',
+      'Usa SO os factos do guia. Se a resposta precisa de algo que os factos nao dizem (ex.: confirmar um pagamento), diz que vais confirmar e voltas ja.',
+      'Quando fizer sentido, termina a voltar a pergunta da etapa.',
+      'Responde SO com JSON: {"resposta": [texto, ...]}.',
+      `\n\nFACTOS DO GUIA:\n${guideFacts()}`,
+    ].join(' ');
+    const q = lastQuestionText(st);
+    const prompt = [
+      `Etapa: a equipa acabou de perguntar ${expectingFor(st)}.`,
+      q ? `Pergunta da etapa: ${q}` : '',
+      `Dados que ja temos: nome=${st.name || '?'}, universidade=${st.university || '?'}, curso=${st.course || '?'}, pacote=${st.pkg || '?'}.`,
+      studentFacts(st),
+      history.length ? `Conversa (da mais antiga para a mais recente):\n${history.join('\n')}` : '',
+      `Mensagem nova do estudante:\n${rawText.slice(0, 1200)}`,
+    ].filter(Boolean).join('\n');
+    const r = await askVertex(system, prompt);
+    const parts = (Array.isArray(r.json?.resposta) ? r.json.resposta : [r.json?.resposta])
+      .map((p: unknown) => String(p ?? '').trim()).filter(Boolean).slice(0, 3);
+    return parts.length ? parts : null;
+  } catch (e: any) {
+    console.error('[leizpro] rascunho para a equipa falhou:', e?.message || e);
+    return null;
+  }
+}
+
+const digits = (v: string | null | undefined) => String(v || '').replace(/\D/g, '').slice(-9);
+
+// O contacto e a pessoa da equipa que recebe os avisos? (a Leiz nunca lhe responde)
+export async function isHandoffContact(workspaceId: string, contactId: string): Promise<boolean> {
+  const ws = await prisma.workspace.findUnique({ where: { id: workspaceId } });
+  const phone = digits((ws as any)?.aiHandoffContactPhone);
+  if (phone.length < 9) return false;
+  const c = await prisma.contact.findUnique({ where: { id: contactId }, select: { phone: true, whatsapp: true } });
+  return digits(c?.whatsapp) === phone || digits(c?.phone) === phone;
+}
+
+// Resposta da equipa no WhatsApp: "OK 1234", "NAO 1234", "EDITAR 1234 texto".
+export async function handleTeamReply(workspaceId: string, text: string, io?: any): Promise<boolean> {
+  const m = String(text || '').trim().match(/^(ok|sim|envia|enviar|n[aã]o|nao envia|editar|edita|edit)\s*[#:]?\s*(\d{4})\b[\s:,.-]*([\s\S]*)$/i);
+  const ws = await prisma.workspace.findUnique({ where: { id: workspaceId } });
+  const phone = String((ws as any)?.aiHandoffContactPhone || '').trim();
+  const { sendWhatsAppToDestination } = await import('../dailyTaskDigest');
+  const reply = (body: string) => (phone ? sendWhatsAppToDestination(ws, phone, body).catch(() => false) : Promise.resolve(false));
+  if (!m) {
+    // So quando parece mesmo um comando ("ok 12", "editar ..."): um "Ok obrigado" nao.
+    if (/^\s*(ok|sim|n[aã]o)\s*#?\d{2,6}\b|^\s*edita/i.test(text)) {
+      await reply('Não encontrei o código. Responde assim: *OK 1234* (envia), *NAO 1234* (não envia) ou *EDITAR 1234* seguido do texto novo.');
+      return true;
+    }
+    return false;
+  }
+  const cmd = m[1].toLowerCase().startsWith('n') ? 'nao' : m[1].toLowerCase().startsWith('edit') ? 'editar' : 'ok';
+  const code = m[2];
+  const edited = m[3].trim();
+  const rec = await prisma.aiSalesSuggestion.findFirst({
+    where: { workspaceId, modelUsed: { startsWith: 'leizpro' }, actionPayload: { path: ['code'], equals: code }, createdAt: { gte: new Date(Date.now() - 3 * 86_400_000) } },
+    orderBy: { createdAt: 'desc' },
+    include: { contact: { select: { firstName: true, lastName: true } } },
+  });
+  if (!rec) { await reply(`Não encontrei nada com o código ${code} (só guardo 3 dias).`); return true; }
+  const name = [rec.contact?.firstName, rec.contact?.lastName].filter(Boolean).join(' ') || 'o estudante';
+  const p = (rec.actionPayload as any) || {};
+  if (p.teamDecision) { await reply(`O ${code} (${name}) já tinha sido tratado.`); return true; }
+  if (cmd === 'editar' && !edited) { await reply(`Escreve o texto novo a seguir ao código: *EDITAR ${code} o teu texto*.`); return true; }
+  // A conversa ja teve resposta (no CRM ou no telemovel) depois deste aviso: nao envia.
+  const answered = await prisma.message.findFirst({
+    where: { contactId: rec.contactId, direction: 'OUTBOUND', isInternal: false, createdAt: { gt: rec.createdAt } }, select: { id: true },
+  });
+  const mark = (v: string) => prisma.aiSalesSuggestion.update({ where: { id: rec.id }, data: { actionPayload: { ...p, teamDecision: v, teamDecisionAt: new Date().toISOString() } as any } });
+  if (cmd === 'nao') {
+    await mark('nao');
+    if (rec.status === 'PENDING' && rec.action !== 'handoff') {
+      await prisma.aiSalesSuggestion.update({ where: { id: rec.id }, data: { status: 'DISCARDED', decidedAt: new Date(), errorDetail: 'Descartada pela equipa (WhatsApp)' } });
+    }
+    await reply(`👍 Não enviei nada a ${name}. A conversa fica com a equipa.`);
+    return true;
+  }
+  if (answered && cmd !== 'editar') { await mark('ja respondida'); await reply(`A conversa com ${name} já teve resposta depois do aviso: não enviei nada.`); return true; }
+  const { autoDispatchSuggestion } = await import('../autoDispatchSalesSuggestion');
+  const newParts = cmd === 'editar' ? edited.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean) : null;
+  if (rec.action !== 'handoff' && rec.status === 'PENDING') {
+    // Sugestao por aprovar: envia (ou edita e envia) a propria sugestao.
+    if (newParts) await prisma.aiSalesSuggestion.update({ where: { id: rec.id }, data: { parts: newParts as any, reasoning: `${rec.reasoning || ''} [Editada pela equipa no WhatsApp]` } });
+    await mark(cmd);
+    await autoDispatchSuggestion(rec.id, io);
+  } else if (rec.action === 'handoff' && (p.draft?.parts?.length || newParts)) {
+    // Passagem a equipa com rascunho: cria a resposta e envia; a Leiz retoma a conversa.
+    const parts = newParts || p.draft.parts;
+    const next = p.draft?.next || p.leizpro;
+    const created = await prisma.aiSalesSuggestion.create({
+      data: {
+        workspaceId, contactId: rec.contactId, leadId: rec.leadId, parts: parts as any, action: 'send_text', productFileIds: [] as any,
+        actionPayload: { leizpro: next, fromHandoff: rec.id } as any,
+        reasoning: `Resposta ${newParts ? 'escrita' : 'aprovada'} pela equipa no WhatsApp (passagem ${code}).`,
+        principlesUsed: [] as any, modelUsed: 'leizpro:equipa-whatsapp', status: 'PENDING',
+      },
+    });
+    await mark(cmd);
+    await autoDispatchSuggestion(created.id, io);
+  } else {
+    await reply(`O ${code} (${name}) não tem texto para enviar. Escreve: *EDITAR ${code} o teu texto*.`);
+    return true;
+  }
+  await reply(`✅ Enviado a ${name}.`);
+  return true;
 }

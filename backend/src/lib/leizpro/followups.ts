@@ -24,7 +24,7 @@
 
 import prisma from '../prisma';
 import {
-  isLeizProWorkspace, loadState, reguaDue, accessTurn, loadTextsFor, generateLeizProFollowup, generateLeizProStageFollowup, fuStageOf, withContactLock, cleanupPendingReguaWithoutContext, remindStaleHandoffs, lastOutFitsStage,
+  isLeizProWorkspace, loadState, reguaDue, accessTurn, loadTextsFor, generateLeizProFollowup, generateLeizProStageFollowup, fuStageOf, withContactLock, cleanupPendingReguaWithoutContext, remindStaleHandoffs, lastOutFitsStage, isHandoffContact,
   teamTookOver, teamWroteAfterState, absorbTeamMessages, lastIsOutbound,
 } from './engine';
 import { decisionSlot, parseTimeChoice, slotLabel } from './schedule';
@@ -372,6 +372,8 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           disabledBy.set(r.workspaceId, Array.isArray(ws?.aiSalesDisabledConversationIds) ? ws!.aiSalesDisabledConversationIds as string[] : []);
         }
         if (disabledBy.get(r.workspaceId)!.includes(r.contactId)) continue;
+        // A pessoa da equipa que recebe os avisos: nunca follow-ups.
+        if (await isHandoffContact(r.workspaceId, r.contactId)) continue;
         // Numeros da propria Zona Nerd (titular dos canais de pagamento): nunca follow-ups.
         {
           const ct = await prisma.contact.findUnique({ where: { id: r.contactId }, select: { phone: true, whatsapp: true } });

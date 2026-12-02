@@ -407,7 +407,8 @@ function buildPrompt(text: string, expecting: string, history: string[] = []): s
     // mao pela equipa), para perceber a que pergunta o estudante responde.
     ...(history.length ? [
       'Conversa recente (da mais antiga para a mais recente; serve so para perceber a mensagem nova, os campos nome/universidade/curso tiram-se SO da mensagem nova):',
-      history.join(' | '),
+      // O modelo local e pequeno: so as ultimas 8, curtas (a supervisora ve a conversa toda).
+      history.slice(-8).map((l) => l.slice(0, 240)).join(' | '),
     ] : []),
     `Mensagem nova do estudante: ${text}`,
   ].join(' ');
