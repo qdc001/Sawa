@@ -61,13 +61,15 @@ d = fuDue(base({ status: 'DELIVERED', createdAt: M(24, 10), deliveredAt: M(25, 9
 ok(!!d && hm(d.at) === '26/12h00', '✓ -> ✓✓ entregue no dia seguinte as 9h: conta a partir da entrega (26/12h)', hm(d?.at));
 // 2.o follow-up: o 1.o foi visto -> no dia seguinte.
 d = fuDue(base({ createdAt: M(24, 18), deliveredAt: M(24, 18), readAt: M(24, 18, 30) }, 1));
-ok(!!d && hm(d.at) === '25/8h00' && d.kind === 'fu', '2.o follow-up (1.o visto): dia seguinte as 8h', hm(d?.at));
+// 02/12: pelo menos 20 horas entre follow-ups (antes saia as 8h, 13 horas depois do das 18h).
+ok(!!d && hm(d.at) === '25/18h00' && d.kind === 'fu', '2.o follow-up (1.o visto as 18h): dia seguinte, pelo menos 20 horas depois (18h)', hm(d?.at));
 // 3.o: dois dias depois.
 d = fuDue(base({ createdAt: M(25, 12), deliveredAt: M(25, 12), readAt: M(25, 12, 5) }, 2));
 ok(!!d && hm(d.at) === '27/8h00' && d.kind === 'fu', '3.o follow-up: dois dias depois as 8h', hm(d?.at));
 // 1.o follow-up continua cinzento (48h sem ver): ultima tentativa e parar.
 d = fuDue(base({ status: 'DELIVERED', createdAt: M(25, 12), deliveredAt: M(25, 12), readAt: null }, 1));
-ok(!!d && d.kind === 'last' && hm(d.at) === '26/8h00', '✓✓ cinzento ao fim de 48h: ultima tentativa no dia seguinte, a outra hora', `${d?.kind} ${hm(d?.at)}`);
+// 02/12: a despedida a quem nao viu so 48 horas depois do follow-up anterior.
+ok(!!d && d.kind === 'last' && hm(d.at) === '27/18h00', '✓✓ cinzento: ultima tentativa so 48 horas depois, a outra hora', `${d?.kind} ${hm(d?.at)}`);
 // Depois do 3.o: Reactivacao 16 dias depois.
 d = fuDue(base({ createdAt: M(1, 12), deliveredAt: M(1, 12), readAt: M(1, 13) }, 3));
 ok(!!d && d.kind === 'reactivation' && hm(d.at) === '17/12h00', 'depois do 3.o: Reactivacao 16 dias depois', `${d?.kind} ${hm(d?.at)}`);

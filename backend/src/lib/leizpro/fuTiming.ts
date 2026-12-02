@@ -150,10 +150,13 @@ export function fuDue(x: FuInput): FuDue {
   }
 
   // Do 2.o em diante, conta a partir do follow-up anterior (a ultima mensagem).
+  // 02/12: "no dia seguinte" era as 8h do dia seguinte (12-13 horas depois de um
+  // follow-up as 19h) e quem nao via recebia logo a despedida. Agora: pelo menos
+  // 20 horas entre follow-ups; a despedida a quem nao viu so 48 horas depois.
+  const atLeast = (t: Date, hours: number) => new Date(Math.max(t.getTime(), last.createdAt.getTime() + hours * HOUR));
   if (!seenAt) {
-    // Ainda nao viu ao fim de 48 horas: ultima tentativa no dia seguinte e parar.
-    return { at: nextSendTime(dayStart(last.createdAt, 1), windowOf(last.createdAt)), kind: 'last', why: 'continua sem ver (✓✓ cinzento): ultima tentativa e parar' };
+    return { at: nextSendTime(atLeast(dayStart(last.createdAt, 2), 48), windowOf(last.createdAt)), kind: 'last', why: 'continua sem ver (✓✓ cinzento) 48 horas depois: ultima tentativa e parar' };
   }
-  if (x.sent === 1) return { at: nextSendTime(dayStart(last.createdAt, 1)), kind: 'fu', why: '2.o follow-up, no dia seguinte' };
-  return { at: nextSendTime(dayStart(last.createdAt, 2)), kind: 'fu', why: '3.o follow-up (fecho da etapa), dois dias depois' };
+  if (x.sent === 1) return { at: nextSendTime(atLeast(dayStart(last.createdAt, 1), 20)), kind: 'fu', why: '2.o follow-up, no dia seguinte (pelo menos 20 horas depois)' };
+  return { at: nextSendTime(atLeast(dayStart(last.createdAt, 2), 44)), kind: 'fu', why: '3.o follow-up (fecho da etapa), dois dias depois' };
 }

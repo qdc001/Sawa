@@ -346,13 +346,22 @@ export async function runLeizProFollowups(io: any): Promise<void> {
     // Candidatos: contactos com sugestoes da Leiz Pro nos ultimos 25 dias (a
     // Reactivacao sai 16 dias depois do ultimo follow-up).
     const since = new Date(Date.now() - 25 * 86_400_000);
-    const rows = await prisma.aiSalesSuggestion.findMany({
+    // Um por contacto (02/12: com findMany + distinct + take 2000, so entravam os
+    // contactos das ultimas 2000 sugestoes; os parados desde 27-30/11 nunca eram
+    // revistos e as tarefas deles ficavam atrasadas para sempre).
+    const groups = await prisma.aiSalesSuggestion.groupBy({
+      by: ['workspaceId', 'contactId'],
       where: { modelUsed: { startsWith: 'leizpro' }, createdAt: { gte: since } },
-      distinct: ['contactId'],
-      orderBy: { createdAt: 'desc' },
-      select: { workspaceId: true, contactId: true, leadId: true },
-      take: 2000,
+      _max: { createdAt: true },
     });
+    groups.sort((a, b) => (b._max.createdAt?.getTime() || 0) - (a._max.createdAt?.getTime() || 0));
+    const leadRows = await prisma.lead.findMany({
+      where: { contactId: { in: groups.map((g) => g.contactId) } },
+      orderBy: { createdAt: 'desc' }, select: { id: true, contactId: true },
+    });
+    const leadOf = new Map<string, string>();
+    for (const l of leadRows) if (l.contactId && !leadOf.has(l.contactId)) leadOf.set(l.contactId, l.id);
+    const rows = groups.map((g) => ({ workspaceId: g.workspaceId, contactId: g.contactId, leadId: leadOf.get(g.contactId) || null }));
     const disabledBy = new Map<string, string[]>();
     for (const r of rows) {
       try {
@@ -386,7 +395,9 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           const waiting = (lastAny?.direction === 'INBOUND' && !handledIn) || (await teamTookOver(r.contactId));
           const reguaOff = waiting || !lo || (lo.type !== 'DOCUMENT' && !lastOutFitsStage('package', lo.content || ''));
           await syncReguaTasks(r.workspaceId, r.contactId, st, reguaOff);
-          if (st.step === 'paying' && waiting) await syncPayTask(r.workspaceId, r.contactId, st, true);
+          // Pagamento: sem follow-up possivel (estudante/equipa a escrever, ou a nossa ultima
+          // mensagem nao e dos canais nem um follow-up de pagamento) -> sem tarefa atrasada.
+          if (st.step === 'paying' && (waiting || !lo || !lastOutFitsStage('pay', lo.content || ''))) await syncPayTask(r.workspaceId, r.contactId, st, true);
         }
         if (st.regua && st.step === 'pdf_sent') {
           // "Régua n" so quando o contacto foi mesmo enviado (aprovado ou automatico).
