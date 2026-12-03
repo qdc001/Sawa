@@ -193,6 +193,28 @@ async function main() {
     ok(d.action === 'send_text' && d.next.lastKey === 'nonText', 'audio: pede logo para escrever', d.reason);
   }
 
+  console.log('\n== 03/12: sticker, "O mesmo", repeticoes ==');
+  {
+    const pay: LeizProState = { ...B, step: 'paying', pkg: 'Pacote B (390 MZN)', lastKey: 'payChannels' } as unknown as LeizProState;
+    const d = (await runTurn(pay, '[IMAGE] [Sticker]')).d;
+    ok(d.action === 'wait', 'sticker depois dos canais: nao e comprovativo, nao responde', `${d.action} ${d.reason}`);
+    const img = (await runTurn(pay, '[IMAGE] [Imagem]')).d;
+    ok(img.action === 'handoff', 'imagem depois dos canais: continua a ir a equipa (comprovativo?)', img.action);
+    const pdf: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'reguaContact1', name: 'Leonisia', course: 'Economia', university: 'UEM' } as LeizProState;
+    const hist = ['Zona Nerd: Olá, Leonisia! 😊 Estive a ajudar uma estudante que também vai fazer Economia. Escolheu o Pacote D (Matemática e Português, 2 meses) e já vai no capítulo 3. Já decidiste com qual pacote vais ficar?'];
+    const s = (await runTurn(pdf, 'O mesmo', undefined, hist)).d;
+    ok(s.action === 'send_text' && /Pacote D/.test(s.parts.join(' ')) && /871443442/.test(s.parts.join(' ')), '"O mesmo" a regua com o Pacote D: fica com o D e recebe os canais', s.parts.join(' | ').slice(0, 120));
+    const hist2 = ['Zona Nerd: Para 2 disciplinas há o Pacote B (1 mês) e o Pacote D (2 meses).'];
+    const s2 = (await runTurn(pdf, 'O mesmo', undefined, hist2)).d;
+    ok(!/871443442/.test(s2.parts.join(' ')), '"O mesmo" com dois pacotes na mensagem: nao adivinha', s2.reason);
+    const { alreadySaid } = await import('../lib/leizpro/engine');
+    const last = 'Zona Nerd: Caso tenhas alguma dúvida, podes deixar ficar. Vê com calma e abre o capítulo 1 de Português ou de História. Posso falar contigo hoje às 18h para me dizeres com qual pacote vais ficar?';
+    ok(alreadySaid('Caso tenhas alguma dúvida, podes deixar ficar.\n\nVê com calma e abre o capítulo 1 de Português ou de História. Posso falar contigo hoje às 18h para me dizeres com qual pacote vais ficar?', [last]), 'repeticao: a mensagem anterior inteira e detectada');
+    ok(!alreadySaid('Combinado, Juliana! 😊 Fico à espera do teu contacto às 18h então.', [last]), 'repeticao: uma resposta nova nao e cortada');
+    const laura = 'Zona Nerd: Percebo, Laura. Muita gente passa por isso. Na Zona Nerd, temos conteúdos para as disciplinas do curso no qual pretendes admitir. Os estudos começam pelos tópicos mais simples. Estás à vontade para estudar online, pelo telemóvel?';
+    ok(alreadySaid('Na Zona Nerd, temos conteúdos para as disciplinas do curso no qual pretendes admitir.\n\nOs estudos começam pelos tópicos mais simples.\n\nEstás à vontade para estudar online, pelo telemóvel?', [laura]), 'repeticao: paragrafos copiados da mensagem anterior sao detectados');
+  }
+
   console.log(`\n==== ${total} verificacoes · ${fails} falhas`);
   if (fails) process.exitCode = 1;
 }

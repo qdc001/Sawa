@@ -684,6 +684,11 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     return choosePackage(st, c, m, `escolheu o pacote ${u.pkg}`);
   }
 
+  // Sticker sozinho (03/12, Albertina: o sticker depois dos canais virou "Obrigada pelo
+  // comprovativo"): nao e comprovativo nem pede resposta.
+  if (/\[sticker\]/i.test(rawText) && !rawText.replace(/\[(image|imagem|sticker)\]/gi, '').trim()) {
+    return wait(st, 'mandou um sticker: nao e preciso responder');
+  }
   // Imagem, video ou documento: a Leiz Pro nao ve o conteudo, passa sempre a equipa.
   if (/\[(image|imagem|video|document)\]/i.test(rawText)) {
     if (st.step === 'paying') return handoff({ ...st, paidOnce: true }, `mandou uma imagem/documento depois dos canais de pagamento (comprovativo?)${st.pkg ? ` do ${st.pkg}` : ''}: confirmar o pagamento`);
@@ -1463,16 +1468,15 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
       // Partes que so repetem a nossa mensagem anterior saem (01/12, Enoqueta: o Gemini
       // copiou "Caso tenhas alguma duvida... Ve com calma..." da mensagem dos pacotes).
       {
-        const ours = history.filter((l) => l.startsWith('Zona Nerd:')).map((l) => flat(l));
-        const kept = parts.filter((p) => { const f = flat(p).slice(0, 60); return f.length < 25 || !ours.some((l) => l.includes(f)); });
+        // 03/12 (Laura, Stella, Juliana): compara o inicio E o fim de cada parte, e cada
+        // paragrafo, com as nossas mensagens (o Gemini copiava so o fim da anterior).
+        const kept = parts.filter((p) => !alreadySaid(p, history));
         if (kept.length) parts.splice(0, parts.length, ...kept);
       }
       // So volta a pergunta da etapa se a resposta nao tiver nenhuma pergunta (01/12:
       // "Que horas seriam melhores?" levou colado "Posso falar contigo amanha as 9h?").
-      // Nem quando a nossa ultima mensagem ja era essa pergunta (03/12: colava de novo a
-      // mensagem anterior, ex. "Vou deixar-te a vontade...").
-      const lastOurs = flat([...history].reverse().find((l) => l.startsWith('Zona Nerd:')) || '');
-      if (stepQuestion && lastOurs.includes(flat(stepQuestion).slice(0, 40))) { /* ja foi dita */ }
+      // Nem quando ja a dissemos (03/12: colava de novo a mensagem anterior inteira).
+      if (stepQuestion && alreadySaid(stepQuestion, history.slice(-4))) { /* ja foi dita */ }
       else if (!parts.some((p) => p.includes('?')) && stepQuestion && !parts.includes(stepQuestion)
         && !timeInDispute(stepQuestion, rawText)) parts.push(stepQuestion);
       so.improvised = parts;
@@ -1526,6 +1530,19 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
   }
 }
 
+// "O mesmo" / "esse mesmo" / "igual" a uma mensagem nossa que falava de um so pacote
+// (03/12, Leonisia: a regua dizia "Escolheu o Pacote D..." e ela respondeu "O mesmo";
+// o Gemini voltou a mandar a tabela toda). Conta como escolher esse pacote.
+export function samePackage(st: LeizProState, u: Understanding, text: string, history: string[]): Understanding {
+  if (u.pkg || !['pdf_sent', 'followup', 'paying'].includes(st.step)) return u;
+  const t = norm(text).trim();
+  if (!/^(sim\W*)?(o |a |esse |este |quero o |quero esse |fico com o |vou com o )?(mesmo|mesma|igual|esse mesmo|esse|este)( pacote)?( tambem| sim)?\W*$/.test(t)) return u;
+  const lastOurs = [...history].reverse().find((l) => l.startsWith('Zona Nerd:')) || '';
+  const pk = [...new Set([...lastOurs.matchAll(/\bPacote ([ABCD])\b/g)].map((m) => m[1]))];
+  if (pk.length !== 1) return u;
+  return { ...u, pkg: pk[0] as 'A' | 'B' | 'C' | 'D', intent: 'escolhe_pacote' };
+}
+
 // Uma volta completa (compreensao + decisao + verificacao). Exportada para o
 // simulador de testes (scripts/leizProSimulate.ts) usar exactamente o mesmo caminho.
 export async function runTurn(state: LeizProState, text: string, workspaceId?: string, history: string[] = []) {
@@ -1539,7 +1556,7 @@ export async function runTurn(state: LeizProState, text: string, workspaceId?: s
   // responde logo; senao vai directo ao Gemini. O modelo local (qwen) so e
   // chamado se o Gemini falhar. Sem Gemini, tudo como antes.
   const gemini = vertexEnabled();
-  let u = await understand(text, expectingFor(state), slotFor(state), history, { skipModel: gemini });
+  let u = samePackage(state, await understand(text, expectingFor(state), slotFor(state), history, { skipModel: gemini }), text, history);
   let d = decideChecked(u);
   let so: SecondOpinion | null = null;
   const why = needsSecondOpinion(state, u, d, text);
@@ -1549,7 +1566,7 @@ export async function runTurn(state: LeizProState, text: string, workspaceId?: s
       // Gemini indisponivel (ou sem opcoes): le com o modelo local, como antes, mas so
       // quando a regra tinha duvidas (agora o Gemini le todas as mensagens).
       if (!so.used && ruleDoubt(state, u, d, text)) {
-        u = await understand(text, expectingFor(state), slotFor(state), history);
+        u = samePackage(state, await understand(text, expectingFor(state), slotFor(state), history), text, history);
         d = decideChecked(u);
       }
     } else so = { used: false, why };   // so registado (para medir quantas iriam)
@@ -2463,6 +2480,19 @@ function templateProbes(key: TemplateKey): string[] {
   return [...out];
 }
 const flat = (t: string) => norm(t).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ');
+// Ja dissemos este texto (ou um paragrafo dele) numa das nossas mensagens? Compara o
+// inicio e o fim de cada paragrafo com mais de 30 caracteres (sem acentos/pontuacao).
+export function alreadySaid(text: string, history: string[]): boolean {
+  const ours = history.filter((l) => l.startsWith('Zona Nerd:')).map((l) => flat(l));
+  if (!ours.length) return false;
+  const paras = String(text).split(/\n+/).map((p) => flat(p).trim()).filter((p) => p.length >= 30);
+  if (!paras.length) return false;
+  return paras.every((p) => {
+    const head = p.slice(0, 45);
+    const tail = p.slice(-45);
+    return ours.some((l) => l.includes(head) || l.includes(tail));
+  });
+}
 export async function inferStepFromHistory(contactId: string): Promise<Partial<LeizProState> | null> {
   const outs = await prisma.message.findMany({
     where: { contactId, direction: 'OUTBOUND', isInternal: false, type: 'TEXT' },
