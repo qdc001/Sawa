@@ -190,6 +190,52 @@ async function loadCtx(workspaceId: string, until: string, studentWhere?: any, o
   };
 }
 
+// ---------- Envios de trabalhos e ICT ----------
+// Instante do inicio de um dia de Maputo (UTC+2).
+const maputoStart = (day: string) => new Date(dayDate(day).getTime() - 2 * 3600000);
+const maputoDay = (d: Date) => new Date(d.getTime() + 2 * 3600000).toISOString().slice(0, 10);
+async function deliveriesIn(workspaceId: string, from: string, to: string, c: Ctx, scoped: boolean, userId?: string) {
+  const list = await prisma.workDelivery.findMany({
+    where: { workspaceId, sentAt: { gte: maputoStart(from), lt: maputoStart(addDays(to, 1)) } },
+    orderBy: { sentAt: 'asc' },
+    include: { student: { select: { code: true, name: true, associateId: true } } },
+  });
+  // Colaborador: so os seus estudantes ou o que ele proprio enviou.
+  return scoped ? list.filter((d) => (d.studentId && c.byStudent.has(d.studentId)) || (userId && d.sentById === userId)) : list;
+}
+type Delivery = Awaited<ReturnType<typeof deliveriesIn>>[number];
+const ictText = (d: Delivery) => (d.ict === null ? 'Sem ICT' : d.ict);
+const ictAvg = (l: Delivery[]) => {
+  const w = l.filter((d) => d.ict !== null);
+  return w.length ? Math.round(w.reduce((a, d) => a + d.ict!, 0) / w.length) : null;
+};
+function deliveryBullet(list: Delivery[]) {
+  const withIct = list.filter((d) => d.ict !== null).length;
+  const avg = ictAvg(list);
+  return `${n(list.length, 'trabalho enviado', 'trabalhos enviados')} pelo "Estou a entregar"${list.length ? `: ${withIct} com ICT${avg !== null ? ` (ICT médio ${avg})` : ''}, ${list.length - withIct} sem ICT` : ''}.`;
+}
+function deliverySection(heading: string, list: Delivery[], empty: string): ReportSection {
+  const byType = new Map<string, Delivery[]>();
+  for (const d of list) { const k = d.workLabel || d.subject; byType.set(k, [...(byType.get(k) || []), d]); }
+  return {
+    heading,
+    intro: 'Cada trabalho enviado pelo "Estou a entregar", com o ICT (Índice de Conformidade do Trabalho, 0 a 100) dado pelo revisor e o motivo. Sem ICT aparece o motivo de não haver.',
+    tables: [
+      {
+        title: 'Envios', columns: ['Data de envio', 'Nº estudante', 'Estudante', 'Tipo de trabalho', 'ICT', 'Motivo', 'Enviado por'], numeric: [4],
+        rows: list.map((d) => [dmy(maputoDay(d.sentAt)), d.student?.code || null, d.student?.name || null, d.workLabel, ictText(d), d.ictReason, d.sentByName]),
+        empty,
+      },
+      ...(list.length > 1 ? [{
+        title: 'Por tipo de trabalho', columns: ['Tipo de trabalho', 'Enviados', 'Com ICT', 'ICT médio'], numeric: [1, 2, 3],
+        rows: [...byType].sort((a, b) => b[1].length - a[1].length)
+          .map(([k, l]) => [k, l.length, l.filter((d) => d.ict !== null).length, ictAvg(l)] as ReportCell[])
+          .concat([['Total', list.length, list.filter((d) => d.ict !== null).length, ictAvg(list)]]),
+      }] : []),
+    ],
+  };
+}
+
 const pLabel = (phases: Phase[], id: number | null | undefined) => {
   if (!id) return 'Sem fase';
   const i = phases.findIndex((p) => p.id === id);
@@ -250,10 +296,11 @@ const now = () => {
 };
 
 // ---------- Relatorio semanal ----------
-async function weeklyReport(workspaceId: string, week: string, scope: Scope = null): Promise<ReportDoc> {
+async function weeklyReport(workspaceId: string, week: string, scope: Scope = null, userId?: string): Promise<ReportDoc> {
   const from = weekStart(week);
   const to = addDays(from, 6);
   const c = await loadCtx(workspaceId, to, scope?.studentWhere, scope ? scope.associateId : undefined);
+  const sent = await deliveriesIn(workspaceId, from, to, c, !!scope, userId);
   const inWeek = (d: Date | null) => !!d && dayOf(d)! >= from && dayOf(d)! <= to;
   const st = (id: string) => c.byStudent.get(id)!;
 
@@ -285,48 +332,22 @@ async function weeklyReport(workspaceId: string, week: string, scope: Scope = nu
   const moves = c.events.filter((e) => e.type === 'PHASE' && inWeek(e.date));
   const today = maputoNow().day;
 
+  // Primeiro o essencial (resumos e o que pede accao); as listas completas ficam no anexo, no fim.
   const sections: ReportSection[] = [
     {
       heading: 'Resumo',
       bullets: [
+        deliveryBullet(sent),
         `${n(prog.length, 'trabalho em curso', 'trabalhos em curso')} no fim da semana (${late.length} atrasados ou bloqueados).`,
         `${n(reviews.length, 'revisão técnica', 'revisões técnicas')}: ${reviews.filter((e) => e.result === 'Aprovado').length} aprovadas, ${reviews.filter((e) => e.result === 'Devolvido').length} devolvidas.`,
         `${n(issues.length, 'questão técnica em aberto', 'questões técnicas em aberto')} e ${n(corrections.length, 'correcção pós-entrega por resolver', 'correcções pós-entrega por resolver')}.`,
-        `${n(moves.length, 'mudança de fase registada', 'mudanças de fase registadas')} na semana.`,
+        `${n(overdue.length, 'estudante com parcela em atraso', 'estudantes com parcelas em atraso')}; ${n(moves.length, 'mudança de fase registada', 'mudanças de fase registadas')} na semana.`,
         ...(to < today ? [] : ['A semana ainda não terminou: os números podem mudar até domingo.']),
       ],
     },
+    deliverySection('1. Trabalhos enviados e ICT', sent, 'Nenhum trabalho enviado nesta semana.'),
     {
-      heading: '1. Trabalhos em curso, por associado e por estado',
-      intro: 'Estudantes com fase e trabalho ainda não concluído. O estado é o da fase em que cada um está.',
-      tables: [
-        { title: 'Por associado e estado', columns: ['Associado', ...stateCols, 'Total'], rows: matrix, numeric: stateCols.map((_, i) => i + 1).concat(stateCols.length + 1), empty: 'Nenhum trabalho em curso.' },
-        {
-          title: 'Lista', columns: ['Associado', 'ID', 'Estudante', 'Serviço', 'Fase', 'Estado', 'Última actividade'],
-          rows: prog.map((r) => [assocName(c, r.s.associateId), r.s.code, r.s.name, r.s.project, pLabel(c.phases, r.phase), r.state, dmy(dayOf(r.s.lastActivityAt))]),
-        },
-      ],
-    },
-    {
-      heading: '2. Trabalhos revistos e aprovados tecnicamente',
-      tables: [
-        {
-          title: 'Por associado', columns: ['Associado', 'Revisões', 'Aprovados', 'Devolvidos', 'Aprovação'], numeric: [1, 2, 3, 4],
-          rows: revA.map((a) => {
-            const own = reviews.filter((e) => e.associateId === a.id);
-            const ok = own.filter((e) => e.result === 'Aprovado').length;
-            return [a.name, own.length, ok, own.length - ok, pctText(ok, own.length)];
-          }),
-          empty: 'Nenhuma revisão técnica registada nesta semana.',
-        },
-        {
-          title: 'Revisões da semana', columns: ['Data', 'ID', 'Estudante', 'Associado', 'Fase', 'Resultado', 'Nota', 'Registado por'],
-          rows: reviews.map((e) => [dmy(dayOf(e.date)), st(e.studentId).code, st(e.studentId).name, assocName(c, e.associateId), pLabel(c.phases, e.phaseId), e.result, e.note, e.createdByName]),
-        },
-      ],
-    },
-    {
-      heading: '3. Questões técnicas em aberto e atrasos',
+      heading: '2. O que precisa de atenção',
       tables: [
         {
           title: 'Questões técnicas em aberto', columns: ['Aberta desde', 'Dias', 'ID', 'Estudante', 'Associado', 'Questão'], numeric: [1],
@@ -349,11 +370,6 @@ async function weeklyReport(workspaceId: string, week: string, scope: Scope = nu
           empty: 'Nenhuma correcção por resolver.',
         },
         {
-          title: `Sem actividade há mais de ${INACTIVE_DAYS} dias`, columns: ['ID', 'Estudante', 'Associado', 'Fase', 'Última actividade', 'Dias'], numeric: [5],
-          rows: idle.map((r) => [r.s.code, r.s.name, assocName(c, r.s.associateId), pLabel(c.phases, r.phase), dmy(dayOf(r.s.lastActivityAt)), r.s.lastActivityAt ? daysBetween(dayOf(r.s.lastActivityAt)!, to) : null]),
-          empty: 'Todos os trabalhos em curso tiveram actividade recente.',
-        },
-        {
           title: 'Parcelas em atraso', columns: ['ID', 'Estudante', 'Associado', 'Parcela prevista', 'Saldo (MZN)'], numeric: [4],
           rows: overdue.map((s) => [s.code, s.name, assocName(c, s.associateId), dmy(dayOf(s.nextDueDate)), Math.round(s.totalValue - s.paidAmount)]),
           empty: 'Nenhuma parcela em atraso.',
@@ -361,8 +377,40 @@ async function weeklyReport(workspaceId: string, week: string, scope: Scope = nu
       ],
     },
     {
-      heading: '4. Mudanças de fase da semana',
-      tables: [movesTable(c, moves)],
+      heading: '3. Trabalhos em curso e revisões, por associado',
+      intro: 'Estudantes com fase e trabalho ainda não concluído. O estado é o da fase em que cada um está.',
+      tables: [
+        { title: 'Em curso, por estado', columns: ['Associado', ...stateCols, 'Total'], rows: matrix, numeric: stateCols.map((_, i) => i + 1).concat(stateCols.length + 1), empty: 'Nenhum trabalho em curso.' },
+        {
+          title: 'Revisões técnicas da semana', columns: ['Associado', 'Revisões', 'Aprovados', 'Devolvidos', 'Aprovação'], numeric: [1, 2, 3, 4],
+          rows: revA.map((a) => {
+            const own = reviews.filter((e) => e.associateId === a.id);
+            const ok = own.filter((e) => e.result === 'Aprovado').length;
+            return [a.name, own.length, ok, own.length - ok, pctText(ok, own.length)];
+          }),
+          empty: 'Nenhuma revisão técnica registada nesta semana.',
+        },
+      ],
+    },
+    {
+      heading: 'Anexo: listas completas',
+      intro: 'Detalhe para consulta. O essencial está nas secções de cima.',
+      tables: [
+        {
+          title: 'Trabalhos em curso', columns: ['Associado', 'ID', 'Estudante', 'Serviço', 'Fase', 'Estado', 'Última actividade'],
+          rows: prog.map((r) => [assocName(c, r.s.associateId), r.s.code, r.s.name, r.s.project, pLabel(c.phases, r.phase), r.state, dmy(dayOf(r.s.lastActivityAt))]),
+        },
+        {
+          title: 'Revisões da semana', columns: ['Data', 'ID', 'Estudante', 'Associado', 'Fase', 'Resultado', 'Nota', 'Registado por'],
+          rows: reviews.map((e) => [dmy(dayOf(e.date)), st(e.studentId).code, st(e.studentId).name, assocName(c, e.associateId), pLabel(c.phases, e.phaseId), e.result, e.note, e.createdByName]),
+        },
+        {
+          title: `Sem actividade há mais de ${INACTIVE_DAYS} dias`, columns: ['ID', 'Estudante', 'Associado', 'Fase', 'Última actividade', 'Dias'], numeric: [5],
+          rows: idle.map((r) => [r.s.code, r.s.name, assocName(c, r.s.associateId), pLabel(c.phases, r.phase), dmy(dayOf(r.s.lastActivityAt)), r.s.lastActivityAt ? daysBetween(dayOf(r.s.lastActivityAt)!, to) : null]),
+          empty: 'Todos os trabalhos em curso tiveram actividade recente.',
+        },
+        { ...movesTable(c, moves), title: 'Mudanças de fase da semana' },
+      ],
     },
   ];
   return { title: 'Relatório semanal', subtitle: `Semana de ${longDay(from)} a ${longDay(to)} de ${to.slice(0, 4)}${scope ? ' · só os teus estudantes' : ''}`, generatedAt: now(), sections };
@@ -399,7 +447,7 @@ function trainingHints(c: Ctx, a: { id: string | null }, m: {
   return own.length || corr ? 'Sem necessidades evidentes.' : 'Sem registos suficientes este mês.';
 }
 
-async function monthlyReport(workspaceId: string, month: string, scope: Scope = null): Promise<ReportDoc> {
+async function monthlyReport(workspaceId: string, month: string, scope: Scope = null, userId?: string): Promise<ReportDoc> {
   const from = `${month}-01`;
   const y = Number(month.slice(0, 4));
   const mo = Number(month.slice(5, 7));
@@ -454,54 +502,23 @@ async function monthlyReport(workspaceId: string, month: string, scope: Scope = 
     };
   }).filter((p) => (p.row.slice(1) as any[]).some((v) => v && v !== '—'));
   const notes = ((c.settings.trainingNotes as any) || {})[month] || {};
+  const sent = await deliveriesIn(workspaceId, from, end, c, !!scope, userId);
 
+  // Primeiro o essencial; as listas completas ficam no anexo, no fim.
   const sections: ReportSection[] = [
     {
       heading: 'Resumo',
       bullets: [
+        deliveryBullet(sent),
         `${n(done.length, 'trabalho concluído', 'trabalhos concluídos')} no mês.`,
-        `${n(corrections.length, 'correcção pedida', 'correcções pedidas')} pelos estudantes depois da entrega.`,
         `${n(defenses.length, 'defesa acompanhada', 'defesas acompanhadas')}: ${approved} aprovada${approved === 1 ? '' : 's'}${decided ? ` (${pctText(approved, decided)} das realizadas)` : ''}${graded.length ? `, nota média ${avg(graded)}` : ''}.`,
+        `${n(corrections.length, 'correcção pedida', 'correcções pedidas')} pelos estudantes depois da entrega.`,
         `${n(reviews.length, 'revisão técnica', 'revisões técnicas')} (${pctText(reviews.filter((e) => e.result === 'Aprovado').length, reviews.length)} aprovadas) e ${n(moves.length, 'mudança de fase', 'mudanças de fase')}.`,
       ],
     },
+    deliverySection('1. Trabalhos enviados e ICT', sent, 'Nenhum trabalho enviado neste mês.'),
     {
-      heading: '1. Trabalhos concluídos, por serviço',
-      intro: 'Conta o dia em que o trabalho ficou concluído (a última fase passou a "Entregue", ou a data indicada na ficha).',
-      tables: [
-        { title: 'Por serviço', columns: ['Serviço', 'Concluídos'], numeric: [1], rows: [...[...services].sort((a, b) => b[1] - a[1]), ...(done.length ? [['Total', done.length] as [string, number]] : [])], empty: 'Nenhum trabalho concluído neste mês.' },
-        { title: 'Lista', columns: ['Concluído em', 'ID', 'Estudante', 'Serviço', 'Associado'], rows: done.map((r) => [dmy(r.day as string), r.s.code, r.s.name, r.s.project, assocName(c, r.s.associateId)]) },
-      ],
-    },
-    {
-      heading: '2. Correcções pedidas pelos estudantes após a entrega',
-      tables: [
-        {
-          title: 'Por associado', columns: ['Associado', 'Pedidas', 'Resolvidas', 'Por resolver', 'Tempo médio (dias)'], numeric: [1, 2, 3, 4],
-          rows: corrA.map((a) => {
-            const own = corrections.filter((e) => e.associateId === a.id);
-            const res = own.filter((e) => e.resolvedAt && dayOf(e.resolvedAt)! <= end).length;
-            return [a.name, own.length, res, own.length - res, avgDays(own)];
-          }),
-          empty: 'Nenhuma correcção pedida neste mês.',
-        },
-        { title: 'Por serviço', columns: ['Serviço', 'Pedidas'], numeric: [1], rows: [...corrS].sort((a, b) => b[1] - a[1]) },
-        {
-          title: 'Lista', columns: ['Pedida em', 'ID', 'Estudante', 'Serviço', 'Associado', 'Correcção', 'Resolvida em'],
-          rows: corrections.map((e) => [dmy(dayOf(e.date)), st(e.studentId).code, st(e.studentId).name, st(e.studentId).project, assocName(c, e.associateId), e.note, dmy(dayOf(e.resolvedAt))]),
-        },
-      ],
-    },
-    {
-      heading: '3. Resultados das defesas acompanhadas',
-      tables: [{
-        columns: ['Data', 'ID', 'Estudante', 'Serviço', 'Associado', 'Resultado', 'Nota (0-20)', 'Observação'], numeric: [6],
-        rows: defenses.map((e) => [dmy(dayOf(e.date)), st(e.studentId).code, st(e.studentId).name, st(e.studentId).project, assocName(c, e.associateId), e.result, e.grade, e.note]),
-        empty: 'Nenhuma defesa registada neste mês.',
-      }],
-    },
-    {
-      heading: '4. Desempenho técnico de cada associado e necessidades de formação',
+      heading: '2. Desempenho de cada associado e necessidades de formação',
       intro: 'Revisões, correcções e defesas contam para o associado que tinha o estudante quando foram registadas. "Em curso", atrasos e inactividade são a situação no fim do mês.',
       tables: [
         {
@@ -515,6 +532,42 @@ async function monthlyReport(workspaceId: string, month: string, scope: Scope = 
           title: 'Necessidades de formação',
           columns: ['Associado', 'Sugestão do CRM', 'Avaliação da direcção'],
           rows: perf.map((p) => [p.a.name, trainingHints(c, p.a, { reviews, corrections, defenses, late: p.late, idle: p.idle }), notes[p.a.id] || null]),
+        },
+      ],
+    },
+    {
+      heading: '3. Resultados das defesas acompanhadas',
+      tables: [{
+        columns: ['Data', 'ID', 'Estudante', 'Serviço', 'Associado', 'Resultado', 'Nota (0-20)', 'Observação'], numeric: [6],
+        rows: defenses.map((e) => [dmy(dayOf(e.date)), st(e.studentId).code, st(e.studentId).name, st(e.studentId).project, assocName(c, e.associateId), e.result, e.grade, e.note]),
+        empty: 'Nenhuma defesa registada neste mês.',
+      }],
+    },
+    {
+      heading: '4. Correcções pedidas e trabalhos concluídos',
+      intro: 'Correcções: pedidas pelos estudantes depois da entrega. Concluídos: conta o dia em que a última fase passou a "Entregue" (ou a data indicada na ficha).',
+      tables: [
+        {
+          title: 'Correcções por associado', columns: ['Associado', 'Pedidas', 'Resolvidas', 'Por resolver', 'Tempo médio (dias)'], numeric: [1, 2, 3, 4],
+          rows: corrA.map((a) => {
+            const own = corrections.filter((e) => e.associateId === a.id);
+            const res = own.filter((e) => e.resolvedAt && dayOf(e.resolvedAt)! <= end).length;
+            return [a.name, own.length, res, own.length - res, avgDays(own)];
+          }),
+          empty: 'Nenhuma correcção pedida neste mês.',
+        },
+        { title: 'Correcções por serviço', columns: ['Serviço', 'Pedidas'], numeric: [1], rows: [...corrS].sort((a, b) => b[1] - a[1]) },
+        { title: 'Concluídos por serviço', columns: ['Serviço', 'Concluídos'], numeric: [1], rows: [...[...services].sort((a, b) => b[1] - a[1]), ...(done.length ? [['Total', done.length] as [string, number]] : [])], empty: 'Nenhum trabalho concluído neste mês.' },
+      ],
+    },
+    {
+      heading: 'Anexo: listas completas',
+      intro: 'Detalhe para consulta. O essencial está nas secções de cima.',
+      tables: [
+        { title: 'Trabalhos concluídos', columns: ['Concluído em', 'ID', 'Estudante', 'Serviço', 'Associado'], rows: done.map((r) => [dmy(r.day as string), r.s.code, r.s.name, r.s.project, assocName(c, r.s.associateId)]) },
+        {
+          title: 'Correcções pedidas', columns: ['Pedida em', 'ID', 'Estudante', 'Serviço', 'Associado', 'Correcção', 'Resolvida em'],
+          rows: corrections.map((e) => [dmy(dayOf(e.date)), st(e.studentId).code, st(e.studentId).name, st(e.studentId).project, assocName(c, e.associateId), e.note, dmy(dayOf(e.resolvedAt))]),
         },
       ],
     },
@@ -539,10 +592,29 @@ async function reportScope(req: AuthRequest): Promise<Scope> {
   return { studentWhere: await scopeStudents(req), associateId: await myAssociateId(req) };
 }
 
+// GET /api/finance/work/deliveries?from=AAAA-MM-DD&to=AAAA-MM-DD -> envios de trabalhos e ICT (quadro nas Financas).
+router.get('/deliveries', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const from = parseDate(String(req.query.from || ''), 'Data inicial').toISOString().slice(0, 10);
+    const to = parseDate(String(req.query.to || ''), 'Data final').toISOString().slice(0, 10);
+    if (to < from) throw new AppError('A data final é antes da inicial', 400);
+    if (daysBetween(from, to) > 400) throw new AppError('Escolhe no máximo um ano', 400);
+    const scope = await reportScope(req);
+    const c = await loadCtx(req.user!.workspaceId, to, scope?.studentWhere, scope ? scope.associateId : undefined);
+    const list = await deliveriesIn(req.user!.workspaceId, from, to, c, !!scope, req.user!.id);
+    res.json(list.map((d) => ({
+      id: d.id, sentAt: d.sentAt, day: maputoDay(d.sentAt), studentId: d.studentId, studentCode: d.student?.code || null, studentName: d.student?.name || null,
+      associate: d.student?.associateId ? c.aName.get(d.student.associateId) || null : null,
+      workLabel: d.workLabel, subject: d.subject, workType: d.workType, ict: d.ict, ictReason: d.ictReason, sentByName: d.sentByName,
+      attachmentName: d.attachmentName, scheduled: d.scheduled, contactId: d.contactId,
+    })).reverse());
+  } catch (e) { next(e); }
+});
+
 router.get('/reports/weekly', async (req: AuthRequest, res: Response, next) => {
   try {
     const week = reqWeek(req.query.week);
-    await sendReport(res, await weeklyReport(req.user!.workspaceId, week, await reportScope(req)), fmt(req.query.format), `relatorio-semanal-${week}`);
+    await sendReport(res, await weeklyReport(req.user!.workspaceId, week, await reportScope(req), req.user!.id), fmt(req.query.format), `relatorio-semanal-${week}`);
   } catch (e) { next(e); }
 });
 
@@ -550,7 +622,7 @@ router.get('/reports/monthly', async (req: AuthRequest, res: Response, next) => 
   try {
     const month = reqMonth(req.query.month);
     const scope = await reportScope(req);
-    const doc = await monthlyReport(req.user!.workspaceId, month, scope);
+    const doc = await monthlyReport(req.user!.workspaceId, month, scope, req.user!.id);
     if (fmt(req.query.format) === 'json') {
       const s = await getSettings(req.user!.workspaceId);
       const all = ((s.trainingNotes as any) || {})[month] || {};

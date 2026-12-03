@@ -18,6 +18,7 @@ import { Router, Response, NextFunction } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import prisma from '../lib/prisma';
+import { deliveryTaskType, isMetaWorkspace } from '../lib/metaTasks';
 import { sendWhatsAppOut } from '../lib/whatsappSend';
 import {
   getEffectiveConfig,
@@ -248,7 +249,7 @@ router.post('/announce', async (req: AuthRequest, res: Response, next) => {
         data: {
           title: taskTitle,
           description: messageContent,
-          type: 'OTHER',
+          type: await deliveryTaskType(req.user!.workspaceId),
           status: 'PENDING',
           priority: 'MEDIUM',
           dueAt: parsedDate,
@@ -274,6 +275,37 @@ router.post('/announce', async (req: AuthRequest, res: Response, next) => {
 // Body: { contactId, subject, typeKey?, customTypeLabel?, taskToCompleteId?, leadId?, attachmentUrl?, attachmentName? }
 // Envio da entrega (ficheiro + mensagem + fechar tarefa + follow-up). Usado pelo envio imediato e pelos agendados.
 // Devolve { conflict } se o contacto tem outra tarefa aberta que nao vai ser fechada.
+// M.E.T.A: cada envio fica ligado a um estudante e com o ICT (Indice de Conformidade do Trabalho, 0-100)
+// e o motivo; sem ICT, o motivo de nao haver. strict = pedido feito por alguem (os envios automaticos antigos
+// sem estes dados seguem na mesma e ficam registados sem ICT).
+export async function deliveryRecordFields(workspaceId: string, contactId: string, b: any, strict: boolean) {
+  if (!(await isMetaWorkspace(workspaceId))) return null;
+  const linked = await prisma.financeStudent.findMany({ where: { workspaceId, contactId }, select: { id: true }, orderBy: { updatedAt: 'desc' } });
+  let studentId: string | null = null;
+  if (b.studentId) {
+    if (linked.some((x) => x.id === String(b.studentId))) studentId = String(b.studentId);
+    else if (strict) throw new AppError('Esse estudante não está ligado a este contacto. Liga-o primeiro.', 400);
+  }
+  if (!studentId) studentId = linked[0]?.id || null;
+  if (!studentId && strict) throw new AppError('Este contacto não está ligado a nenhum estudante. Liga-o ao estudante antes de enviar o trabalho.', 400);
+  let ict: number | null = null;
+  if (b.ict !== undefined && b.ict !== null && b.ict !== '') {
+    const v = Number(b.ict);
+    if (!Number.isInteger(v) || v < 0 || v > 100) throw new AppError('O ICT é um número inteiro de 0 a 100', 400);
+    ict = v;
+  }
+  const ictReason = typeof b.ictReason === 'string' && b.ictReason.trim() ? b.ictReason.trim().slice(0, 1000) : null;
+  if (strict && !ictReason) throw new AppError(ict === null ? 'Diz porque não estás a indicar o ICT (ex.: não é a versão final).' : 'Escreve porque o ICT é esse.', 400);
+  return { studentId, ict, ictReason };
+}
+
+// "Versão final" + monografia (a) -> "Versão final da monografia"
+function workLabelOf(subject: string, tipo: string, artigo: string) {
+  if (!tipo) return subject;
+  const de = ({ a: 'da', o: 'do', as: 'das', os: 'dos' } as Record<string, string>)[artigo] || 'de';
+  return `${subject} ${de} ${tipo.toLowerCase()}`;
+}
+
 export async function performDeliver(workspaceId: string, userId: string, body: any, io: any): Promise<any> {
     const { contactId, subject, typeKey, customTypeLabel, taskToCompleteId, leadId, attachmentUrl, attachmentName } = body || {};
     let updateTaskId = body?.updateTaskId;
@@ -287,6 +319,7 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
     if (!contact) throw new AppError('Contacto não encontrado', 404);
     const phone = contact.whatsapp || contact.phone;
     if (!phone) throw new AppError('Contacto sem número de WhatsApp', 400);
+    const record = await deliveryRecordFields(workspaceId, contact.id, body || {}, !body?.autoRun);
 
     // Regra: 1 tarefa aberta por contacto. O /deliver fecha a antiga (taskToCompleteId)
     // e cria um follow-up. Se ha alguma outra tarefa aberta que nao seja a que se vai
@@ -472,6 +505,18 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
       console.log('[deliver] followup criado', followupTask.id, 'title=', followupTitle);
     }
 
+    // Relatorio de envios e ICT (M.E.T.A).
+    if (record) {
+      const who = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
+      await prisma.workDelivery.create({
+        data: {
+          workspaceId, studentId: record.studentId, contactId: contact.id, sentById: userId, sentByName: who?.name || null,
+          subject: subj, workType: effectiveTipo || null, workLabel: workLabelOf(subj, effectiveTipo, artigo),
+          ict: record.ict, ictReason: record.ictReason, attachmentName: attachmentName || null, scheduled: !!body?.autoRun,
+        },
+      }).catch((e) => console.error('[deliver] falha a registar o envio no relatório', e.message));
+    }
+
     if (io) {
       for (const m of messages) {
         io.to(`workspace:${workspaceId}`).emit('message:new', m);
@@ -532,10 +577,12 @@ async function scheduleDeliver(req: AuthRequest, b: any) {
   if (stillOpen) {
     return { conflict: { message: `Este contacto já tem uma tarefa aberta ("${stillOpen.title}") que não vai ser fechada. Conclui-a antes.`, existingTask: stillOpen } };
   }
+  const record = await deliveryRecordFields(workspaceId, contact.id, b, true);
   const payload = {
     contactId: contact.id, subject: b.subject.trim(), typeKey: b.typeKey || null, customTypeLabel: b.customTypeLabel || null,
     taskToCompleteId: b.taskToCompleteId || null, leadId: b.leadId || null, updateTaskId: b.updateTaskId || null,
     attachmentUrl: b.attachmentUrl || null, attachmentName: b.attachmentName || null,
+    ...(record ? { studentId: record.studentId, ict: record.ict, ictReason: record.ictReason } : {}),
   };
   let pay: any = {};
   if (onPayment) {
@@ -626,6 +673,11 @@ router.patch('/scheduled/:id', async (req: AuthRequest, res: Response, next) => 
     if (b.typeKey !== undefined) p.typeKey = b.typeKey || null;
     if (b.customTypeLabel !== undefined) p.customTypeLabel = b.customTypeLabel || null;
     if (b.taskToCompleteId !== undefined) p.taskToCompleteId = b.taskToCompleteId || null;
+    if (b.ict !== undefined) p.ict = b.ict;
+    if (b.ictReason !== undefined) p.ictReason = b.ictReason;
+    if (b.studentId !== undefined) p.studentId = b.studentId || null;
+    const record = await deliveryRecordFields(workspaceId, d.contactId, p, true);
+    if (record) Object.assign(p, record);
     if (b.attachmentUrl !== undefined) {
       if (b.attachmentUrl && !/^\/uploads\/[^/]+$/.test(String(b.attachmentUrl))) throw new AppError('Anexo inválido', 400);
       p.attachmentUrl = b.attachmentUrl || null;

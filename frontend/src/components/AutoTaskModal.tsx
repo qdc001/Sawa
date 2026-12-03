@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Loader2, Send, CalendarClock, CheckCircle2, Paperclip, Clock, AlertTriangle, Banknote } from 'lucide-react';
+import { X, Loader2, Send, CalendarClock, CheckCircle2, Paperclip, Clock, AlertTriangle, Banknote, Gauge } from 'lucide-react';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
 import TaskConflictDialog, { ExistingTask as ConflictTask } from './TaskConflictDialog';
@@ -58,11 +58,13 @@ interface Props {
 type When = 'now' | 'time' | 'payment';
 type Scheduled = {
   id: string; runAt: string | null; status: string; error: string | null; trigger?: string; paymentStep?: number | null;
-  payload: { subject?: string; attachmentName?: string | null; attachmentUrl?: string | null; typeKey?: string | null; customTypeLabel?: string | null; taskToCompleteId?: string | null };
+  payload: { subject?: string; attachmentName?: string | null; attachmentUrl?: string | null; typeKey?: string | null; customTypeLabel?: string | null; taskToCompleteId?: string | null; ict?: number | null; ictReason?: string | null; studentId?: string | null };
   student?: { id: string; name: string; code: string; paidSince: number } | null;
 };
 type StudentLink = { id: string; code: string; name: string; paidAmount: number; totalValue: number; contactId?: string | null };
 const mzn = (n: number) => `${n.toLocaleString('pt-PT', { maximumFractionDigits: 2 })} MT`;
+// Motivo pronto para quando nao ha ICT (o ICT e para as versoes finais).
+const NO_ICT_FINAL = 'Não é a versão final do projecto nem da monografia';
 
 // "AAAA-MM-DDTHH:MM" na hora deste computador (para o campo datetime-local).
 function localInput(d: Date) {
@@ -115,11 +117,40 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
       .then(({ data }) => { setLinked(data); setStudentId((cur) => (data.some((x) => x.id === cur) ? cur : data[0]?.id || '')); })
       .catch(() => setLinked([]));
   };
-  useEffect(() => { if (onPayment && linked === null) loadLinked(); }, [onPayment]); // eslint-disable-line react-hooks/exhaustive-deps
+  // M.E.T.A: todo o envio de trabalho tem de estar ligado a um estudante (para o relatorio de envios e ICT).
+  const needStudent = meta && mode === 'deliver';
+  useEffect(() => { if (needStudent && linked === null) loadLinked(); }, [needStudent]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!onPayment || !linked || linked.length || allStudents) return;
+    if (!needStudent || !linked || linked.length || allStudents) return;
     api.get<StudentLink[]>('/finance/students').then(({ data }) => setAllStudents(data)).catch(() => setAllStudents([]));
-  }, [onPayment, linked, allStudents]);
+  }, [needStudent, linked, allStudents]);
+  // ICT (Indice de Conformidade do Trabalho, 0-100): opcional; com ICT escreve-se porque, sem ICT o motivo de nao haver.
+  const [hasIct, setHasIct] = useState<boolean | null>(null);
+  const [ict, setIct] = useState('');
+  const [ictReason, setIctReason] = useState('');
+  const [noIctChoice, setNoIctChoice] = useState<'final' | 'other' | ''>('');
+  const ictFields = (): { ict: number | null; ictReason: string } | string => {
+    if (!meta) return { ict: null, ictReason: '' };
+    if (hasIct === null) return 'Indica o ICT do trabalho, ou diz porque não há ICT.';
+    if (hasIct) {
+      const v = Number(ict.trim());
+      if (ict.trim() === '' || !Number.isInteger(v) || v < 0 || v > 100) return 'O ICT é um número de 0 a 100.';
+      if (!ictReason.trim()) return 'Escreve porque o ICT é esse.';
+      return { ict: v, ictReason: ictReason.trim() };
+    }
+    if (noIctChoice === 'final') return { ict: null, ictReason: NO_ICT_FINAL };
+    if (noIctChoice === 'other' && ictReason.trim()) return { ict: null, ictReason: ictReason.trim() };
+    return 'Diz porque não estás a indicar o ICT.';
+  };
+  // Juntar ao pedido de envio: estudante e ICT (so M.E.T.A). Devolve a mensagem de erro, se faltar algo.
+  const addDeliverExtras = (body: any): string | null => {
+    if (!meta) return null;
+    if (!linked?.length || !studentId) return `Liga ${contactName} a um estudante primeiro.`;
+    const f = ictFields();
+    if (typeof f === 'string') return f;
+    Object.assign(body, { studentId, ict: f.ict, ictReason: f.ictReason });
+    return null;
+  };
   const linkStudent = async (st: StudentLink) => {
     if (st.contactId && st.contactId !== contactId && !confirm(`${st.code} · ${st.name} já está ligado a outro contacto. Ligar a ${contactName} em vez disso?`)) return;
     setLinking(true);
@@ -156,6 +187,12 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
     setAttachment(p.attachmentUrl ? { url: p.attachmentUrl, name: p.attachmentName || 'Anexo', size: 0 } : null);
     if (x.trigger === 'payment') { setWhen('payment'); setPaymentStep(String(x.paymentStep || 4500)); }
     else { setWhen('time'); if (x.runAt) setScheduleAt(localInput(new Date(x.runAt))); }
+    if (p.ict !== undefined && p.ict !== null) { setHasIct(true); setIct(String(p.ict)); setIctReason(p.ictReason || ''); setNoIctChoice(''); }
+    else if (p.ictReason) {
+      setHasIct(false);
+      if (p.ictReason === NO_ICT_FINAL) { setNoIctChoice('final'); setIctReason(''); } else { setNoIctChoice('other'); setIctReason(p.ictReason); }
+    } else { setHasIct(null); setIct(''); setIctReason(''); setNoIctChoice(''); }
+    if (p.studentId) setStudentId(p.studentId);
     setEditingId(x.id);
   };
   const cancelEdit = () => { setEditingId(null); setAttachment(null); setWhen('now'); };
@@ -231,6 +268,8 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
         subject: subj, typeKey, customTypeLabel: isOthers ? customTypeLabel.trim() : null, taskToCompleteId: taskToClose || null,
         attachmentUrl: attachment?.url || null, attachmentName: attachment?.name || null, onPayment,
       };
+      const missingE = addDeliverExtras(eb);
+      if (missingE) { toast.error(missingE); return; }
       if (onPayment) {
         if (!linked?.length || !studentId) { toast.error(`Liga ${contactName} a um estudante primeiro`); return; }
         eb.studentId = studentId;
@@ -270,6 +309,8 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
           body.attachmentUrl = attachment.url;
           body.attachmentName = attachment.name;
         }
+        const missing = addDeliverExtras(body);
+        if (missing) { toast.error(missing); setSending(false); return; }
         if (onPayment) {
           if (!linked?.length || !studentId) { toast.error(`Liga ${contactName} a um estudante primeiro`); setSending(false); return; }
           if (!attachment) { toast.error('Anexa o trabalho: é ele que segue quando o estudante pagar'); setSending(false); return; }
@@ -334,6 +375,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                 body.attachmentUrl = attachment.url;
                 body.attachmentName = attachment.name;
               }
+              addDeliverExtras(body);
               if (onPayment) { body.onPayment = true; body.studentId = studentId; body.paymentStep = Number(paymentStep.replace(/\s/g, '').replace(',', '.')); }
               else if (scheduling) body.scheduleAt = new Date(scheduleAt).toISOString();
               await api.post('/auto-task/deliver', body);
@@ -522,27 +564,8 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
             </div>
           )}
 
-          {mode === 'deliver' && (
-            <div className="rounded p-2" style={{ border: `1px solid ${when !== 'now' ? 'var(--primary)' : 'var(--border)'}`, background: when !== 'now' ? 'var(--primary-light)' : 'transparent' }}>
-              <p className="text-xs font-medium mb-1.5" style={{ color: 'var(--text-primary)' }}>Quando enviar</p>
-              <div className={`grid ${meta ? 'grid-cols-3' : 'grid-cols-2'} gap-1`}>
-                {([['now', 'Agora', Send], ['time', 'Numa data', Clock], ['payment', 'Quando pagar', Banknote]] as const).filter(([k]) => k !== 'payment' || meta).map(([k, label, Icon]) => (
-                  <button key={k} onClick={() => setWhen(k)} className="px-2 py-1.5 rounded text-xs font-medium flex items-center justify-center gap-1"
-                    style={{ background: when === k ? 'var(--primary)' : 'var(--surface-2)', color: when === k ? '#fff' : 'var(--text-secondary)' }}>
-                    <Icon size={12} /> {label}
-                  </button>
-                ))}
-              </div>
-              {scheduleOn && (
-                <div className="mt-2">
-                  <input type="datetime-local" className="input-base w-full" value={scheduleAt} min={localInput(new Date())} onChange={(e) => setScheduleAt(e.target.value)} />
-                  <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
-                    A essa hora o CRM envia o ficheiro e a mensagem, fecha a tarefa e cria o follow-up, mesmo com o computador desligado. Recebes uma notificação quando for enviado.
-                  </p>
-                </div>
-              )}
-              {onPayment && (
-                <div className="mt-2 rounded p-2 text-xs" style={{ background: 'var(--surface)', border: `1px solid ${linked?.length ? '#059669' : '#D97706'}` }}>
+          {needStudent && (
+                <div className="rounded p-2 text-xs" style={{ background: 'var(--surface)', border: `1px solid ${linked?.length ? '#059669' : '#D97706'}` }}>
                   {linked === null ? (
                     <span className="flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}><Loader2 size={12} className="animate-spin" /> A verificar o estudante ligado a {contactName}...</span>
                   ) : linked.length ? (
@@ -560,7 +583,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                     <div className="space-y-1.5">
                       <div className="flex items-start gap-1.5" style={{ color: '#92400E' }}>
                         <AlertTriangle size={13} style={{ marginTop: 1, flexShrink: 0 }} />
-                        <span><b>{contactName}</b> não está ligado a nenhum estudante. Para enviar quando pagar, liga-o agora ao estudante (fica gravado na ficha dele).</span>
+                        <span><b>{contactName}</b> não está ligado a nenhum estudante. Para enviar o trabalho, liga-o agora ao estudante (fica gravado na ficha dele). Assim o envio e o ICT ficam no relatório do estudante.</span>
                       </div>
                       <input className="input-base w-full" placeholder="Procurar estudante por nome ou ID" value={studentQ} onChange={(e) => setStudentQ(e.target.value)} />
                       <div className="rounded" style={{ border: '1px solid var(--border)', maxHeight: 150, overflowY: 'auto' }}>
@@ -579,6 +602,57 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+          {meta && mode === 'deliver' && (
+            <div className="rounded p-2 space-y-2 text-xs" style={{ border: `1px solid ${hasIct === null ? '#D97706' : 'var(--border)'}` }}>
+              <p className="font-medium flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}><Gauge size={13} /> ICT do trabalho (Índice de Conformidade, 0 a 100)</p>
+              <div className="grid grid-cols-2 gap-1">
+                <button onClick={() => setHasIct(true)} className="px-2 py-1.5 rounded font-medium" style={{ background: hasIct === true ? 'var(--primary)' : 'var(--surface-2)', color: hasIct === true ? '#fff' : 'var(--text-secondary)' }}>Indicar o ICT</button>
+                <button onClick={() => setHasIct(false)} className="px-2 py-1.5 rounded font-medium" style={{ background: hasIct === false ? 'var(--primary)' : 'var(--surface-2)', color: hasIct === false ? '#fff' : 'var(--text-secondary)' }}>Sem ICT</button>
+              </div>
+              {hasIct === true && (
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
+                    ICT
+                    <input className="input-base" style={{ width: 90, padding: '3px 8px' }} type="number" min={0} max={100} step={1} inputMode="numeric" placeholder="0–100" value={ict} onChange={(e) => setIct(e.target.value)} aria-label="ICT de 0 a 100" />
+                    <span style={{ color: 'var(--text-muted)' }}>de 100</span>
+                  </label>
+                  <textarea className="input-base w-full" rows={2} maxLength={1000} placeholder="Porque é este ICT? (ex.: faltam referências no capítulo 2)" value={ictReason} onChange={(e) => setIctReason(e.target.value)} aria-label="Motivo do ICT" />
+                </div>
+              )}
+              {hasIct === false && (
+                <div className="space-y-1.5">
+                  <p style={{ color: 'var(--text-secondary)' }}>Porque não indicas o ICT?</p>
+                  <label className="flex items-start gap-2 cursor-pointer"><input type="radio" name="no-ict" checked={noIctChoice === 'final'} onChange={() => setNoIctChoice('final')} style={{ marginTop: 2 }} /> {NO_ICT_FINAL}</label>
+                  <label className="flex items-start gap-2 cursor-pointer"><input type="radio" name="no-ict" checked={noIctChoice === 'other'} onChange={() => setNoIctChoice('other')} style={{ marginTop: 2 }} /> Outro motivo</label>
+                  {noIctChoice === 'other' && (
+                    <textarea className="input-base w-full" rows={2} maxLength={1000} placeholder="Escreve o motivo" value={ictReason} onChange={(e) => setIctReason(e.target.value)} aria-label="Motivo de não haver ICT" />
+                  )}
+                </div>
+              )}
+              {hasIct === null && <p style={{ color: '#92400E' }}>Obrigatório: indica o ICT ou diz porque não há. Fica no relatório de envios.</p>}
+            </div>
+          )}
+
+          {mode === 'deliver' && (
+            <div className="rounded p-2" style={{ border: `1px solid ${when !== 'now' ? 'var(--primary)' : 'var(--border)'}`, background: when !== 'now' ? 'var(--primary-light)' : 'transparent' }}>
+              <p className="text-xs font-medium mb-1.5" style={{ color: 'var(--text-primary)' }}>Quando enviar</p>
+              <div className={`grid ${meta ? 'grid-cols-3' : 'grid-cols-2'} gap-1`}>
+                {([['now', 'Agora', Send], ['time', 'Numa data', Clock], ['payment', 'Quando pagar', Banknote]] as const).filter(([k]) => k !== 'payment' || meta).map(([k, label, Icon]) => (
+                  <button key={k} onClick={() => setWhen(k)} className="px-2 py-1.5 rounded text-xs font-medium flex items-center justify-center gap-1"
+                    style={{ background: when === k ? 'var(--primary)' : 'var(--surface-2)', color: when === k ? '#fff' : 'var(--text-secondary)' }}>
+                    <Icon size={12} /> {label}
+                  </button>
+                ))}
+              </div>
+              {scheduleOn && (
+                <div className="mt-2">
+                  <input type="datetime-local" className="input-base w-full" value={scheduleAt} min={localInput(new Date())} onChange={(e) => setScheduleAt(e.target.value)} />
+                  <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                    A essa hora o CRM envia o ficheiro e a mensagem, fecha a tarefa e cria o follow-up, mesmo com o computador desligado. Recebes uma notificação quando for enviado.
+                  </p>
                 </div>
               )}
               {onPayment && (
@@ -646,8 +720,8 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
           <button onClick={editingId ? cancelEdit : onClose} className="btn flex-1" style={{ background: 'var(--surface-3)', color: 'var(--text-primary)' }}>
             {editingId ? 'Não editar' : 'Cancelar'}
           </button>
-          <button onClick={send} disabled={sending || (onPayment && !linked?.length)} className="btn btn-primary flex-1 flex items-center justify-center gap-1.5"
-            title={onPayment && !linked?.length ? 'Liga primeiro o contacto a um estudante' : undefined}>
+          <button onClick={send} disabled={sending || (needStudent && !linked?.length)} className="btn btn-primary flex-1 flex items-center justify-center gap-1.5"
+            title={needStudent && !linked?.length ? 'Liga primeiro o contacto a um estudante' : undefined}>
             {sending ? <Loader2 size={14} className="animate-spin" /> : onPayment ? <Banknote size={14} /> : scheduling ? <Clock size={14} /> : <Send size={14} />}
             {sending ? (editingId ? 'A guardar...' : 'A enviar...') : editingId ? 'Guardar alterações' : onPayment ? 'Enviar quando pagar' : scheduling ? 'Agendar envio' : 'Enviar e criar tarefa'}
           </button>

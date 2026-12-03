@@ -64,7 +64,7 @@ export type Flow = {
   afterCapitalByYear: Record<string, number>;
   funds: Record<FundKey, { pct: number; share: number; withdrawn: number; available: number }>;
 };
-export type FixedSalary = { name: string; amount: number; startPeriod: string; endPeriod?: string | null };
+export type FixedSalary = { name: string; amount: number; startPeriod: string; endPeriod?: string | null; userId?: string | null };
 export type Settings = {
   commissionRate: number; perNewStudent: number; perNewStudentName: string; perNewStudentFrom: string;
   workingCapital: number; sealPrevidencia: number; sealOportunidade: number; sealDono: number; sealExpansao: number;

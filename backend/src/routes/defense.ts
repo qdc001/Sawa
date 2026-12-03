@@ -5,6 +5,7 @@ import { Router, Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import prisma from '../lib/prisma';
+import { syncSessionTasks } from '../lib/metaTasks';
 import { addDays, adminOnly, getSettings, isAdmin, maputoNow, metaOnly, text, weekStart } from '../lib/financeCommon';
 
 const router = Router();
@@ -115,6 +116,11 @@ function dto(s: any) {
     associateId: s.associateId, associate: s.associate || null, slidesUrl: s.slidesUrl, slidesName: s.slidesName, slidesAt: s.slidesAt,
     status: s.status ?? null, statusById: s.statusById ?? null, statusAt: s.statusAt ?? null, commentCount: s._count?.comments ?? 0,
   };
+}
+
+// Tarefas "Sessão" de quem faz parte de cada sessao (aparecem nas Tarefas).
+function syncTasks(req: AuthRequest, ...ids: string[]) {
+  for (const id of ids) syncSessionTasks(id, req.app.get('io')).catch((e) => console.error('[defense] tarefas da sessão', id, e.message));
 }
 
 function emit(req: AuthRequest, day?: string) {
@@ -397,6 +403,7 @@ router.post('/sessions', async (req: AuthRequest, res: Response, next) => {
     // O responsavel pelo estudante faz parte da sessao por defeito.
     const responsibleNote = await addResponsible(req, created.id, created.associate?.userId);
     emit(req, slot.day);
+    syncTasks(req, created.id);
     res.status(201).json({ ...dto(await prisma.defenseSession.findUniqueOrThrow({ where: { id: created.id }, include: sessionInclude })), responsibleNote });
   } catch (e) { next(e); }
 });
@@ -428,6 +435,7 @@ router.patch('/sessions/:id', adminOnly, async (req: AuthRequest, res: Response,
     // Responsavel novo: entra na sessao (o anterior fica, se ja la estava).
     const responsibleNote = up.associateId !== cur.associateId ? await addResponsible(req, up.id, up.associate?.userId) : null;
     emit(req, up.day);
+    syncTasks(req, up.id);
     res.json({ ...dto(await prisma.defenseSession.findUniqueOrThrow({ where: { id: up.id }, include: sessionInclude })), responsibleNote });
   } catch (e) { next(e); }
 });
@@ -520,6 +528,7 @@ router.post('/sessions/:id/join', async (req: AuthRequest, res: Response, next) 
     } else canJoin(req, s);
     const ses = await join(req, req.params.id, userId, prisma, userId === req.user!.id);
     emit(req, ses.day);
+    syncTasks(req, ses.id);
     res.json(dto(await prisma.defenseSession.findUniqueOrThrow({ where: { id: ses.id }, include: sessionInclude })));
   } catch (e) { next(e); }
 });
@@ -533,6 +542,7 @@ router.delete('/sessions/:id/join', async (req: AuthRequest, res: Response, next
     const userId = req.query.userId ? String(req.query.userId) : req.user!.id;
     await prisma.defenseParticipant.deleteMany({ where: { sessionId: ses.id, userId } });
     emit(req, ses.day);
+    syncTasks(req, ses.id);
     res.json(dto(await prisma.defenseSession.findUniqueOrThrow({ where: { id: ses.id }, include: sessionInclude })));
   } catch (e) { next(e); }
 });
@@ -562,6 +572,7 @@ router.put('/sessions/:id/status', async (req: AuthRequest, res: Response, next)
       data: status ? { status, statusById: req.user!.id, statusAt: new Date() } : { status: null, statusById: null, statusAt: null },
     });
     emit(req, up.day);
+    syncTasks(req, up.id);
     res.json(dto(up));
   } catch (e) { next(e); }
 });
@@ -657,6 +668,7 @@ router.post('/choose', async (req: AuthRequest, res: Response, next) => {
     const ordered = [...found].sort((a, b) => a._count.participants - b._count.participants).map((f) => f.id);
     await prisma.$transaction(async (tx) => { for (const id of ordered) await join(req, id, req.user!.id, tx, true); });
     emit(req, found[0]?.day);
+    syncTasks(req, ...ordered);
     res.json(await pendingFor(req));
   } catch (e) { next(e); }
 });

@@ -119,6 +119,13 @@ export const DEFAULT_TASK_TYPES: TaskOption[] = [
   { value: 'DEMO', label: 'Demo', color: '#EC4899' },
   { value: 'OTHER', label: 'Outra', color: '#94A3B8' },
 ];
+// Tipos usados pelo M.E.T.A e pelas automacoes (Entrega a vermelho para se notar). Servem tambem para mostrar
+// o nome certo de tarefas com um tipo que o espaco ja nao tem na lista.
+export const EXTRA_TASK_TYPES: TaskOption[] = [
+  { value: 'DELIVERY', label: 'Entrega', color: '#DC2626' },
+  { value: 'ONBOARDING', label: 'Onboarding', color: '#8B5CF6' },
+  { value: 'SESSION', label: 'Sessão', color: '#2563EB' },
+];
 export const DEFAULT_TASK_PRIORITIES: TaskOption[] = [
   { value: 'LOW', label: 'Baixa', color: '#94A3B8' },
   { value: 'MEDIUM', label: 'Média', color: '#3B82F6' },

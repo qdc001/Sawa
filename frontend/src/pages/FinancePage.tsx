@@ -12,9 +12,11 @@ import FinanceStudents from '../components/finance/FinanceStudents';
 import { DEFAULT_DEFENSE_SHARES } from '../components/finance/shared';
 import FinancePhaseBoard from '../components/finance/FinancePhaseBoard';
 import FinanceReports from '../components/finance/FinanceReports';
+import FinanceDeliveries from '../components/finance/FinanceDeliveries';
+import { MyPayInfo } from '../components/finance/FinancePayInfo';
 import { FinanceCoupons, FinanceDistribution, FinanceInvestments, FinanceMine, FinanceProgram, FinanceSettings } from '../components/finance/FinanceOther';
 
-type Tab = 'overview' | 'months' | 'ledger' | 'students' | 'installments' | 'phases' | 'reports' | 'program' | 'commissions' | 'investments' | 'distribution' | 'coupons' | 'settings' | 'mine';
+type Tab = 'overview' | 'months' | 'ledger' | 'students' | 'installments' | 'phases' | 'reports' | 'program' | 'commissions' | 'investments' | 'distribution' | 'coupons' | 'settings' | 'mine' | 'payinfo' | 'deliveries';
 
 const ADMIN_TABS: { v: Tab; label: string }[] = [
   { v: 'overview', label: 'Fluxo de caixa' },
@@ -24,19 +26,23 @@ const ADMIN_TABS: { v: Tab; label: string }[] = [
   { v: 'installments', label: 'Parcelamento' },
   { v: 'phases', label: 'Quadro de fases' },
   { v: 'reports', label: 'Relatórios' },
+  { v: 'deliveries', label: 'Envios e ICT' },
   { v: 'program', label: 'Painel e Associados' },
   { v: 'commissions', label: 'Desempenho do lote' },
   { v: 'investments', label: 'Investimentos' },
   { v: 'distribution', label: 'Distribuição' },
   { v: 'coupons', label: 'Cupões' },
   { v: 'settings', label: 'Definições' },
+  { v: 'payinfo', label: 'Os meus dados de pagamento' },
 ];
 // Abaixo de admin: so os seus estudantes, o quadro de fases e o seu desempenho do lote.
 const MEMBER_TABS: { v: Tab; label: string }[] = [
   { v: 'students', label: 'Os meus estudantes' },
   { v: 'phases', label: 'Quadro de fases' },
   { v: 'reports', label: 'Relatórios' },
+  { v: 'deliveries', label: 'Envios e ICT' },
   { v: 'mine', label: 'O meu desempenho do lote' },
+  { v: 'payinfo', label: 'Os meus dados de pagamento' },
 ];
 
 export default function FinancePage() {
@@ -78,7 +84,7 @@ export default function FinancePage() {
 
   if (!isMetaWorkspace(workspace?.name)) return <Navigate to="/" replace />;
 
-  const needsData = !['students', 'phases', 'program', 'mine', ...(isAdmin ? [] : ['reports'])].includes(tab);
+  const needsData = !['students', 'phases', 'program', 'mine', 'payinfo', 'deliveries', ...(isAdmin ? [] : ['reports'])].includes(tab);
   return (
     <div className="p-4 lg:p-6 space-y-4">
       <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -127,6 +133,8 @@ export default function FinancePage() {
           {tab === 'coupons' && <FinanceCoupons />}
           {tab === 'settings' && data && <FinanceSettings key={JSON.stringify(data.settings)} data={data} reload={load} />}
           {tab === 'mine' && <FinanceMine />}
+          {tab === 'payinfo' && <MyPayInfo />}
+          {tab === 'deliveries' && <FinanceDeliveries />}
         </>
       )}
     </div>

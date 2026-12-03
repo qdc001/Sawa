@@ -16,6 +16,7 @@ import {
   scopeStudents, studentDto, text,
 } from '../lib/financeCommon';
 import workRoutes, { recordPhaseMove, syncCompletion } from './financeWork';
+import payInfoRoutes from './financePayInfo';
 
 const router = Router();
 // Envio do trabalho "quando pagar": depois de qualquer mudanca nas Financas, ve se algum estudante ja pagou o necessario.
@@ -39,6 +40,7 @@ const ORDINALS = ['Primeira', 'Segunda', 'Terceira', 'Quarta', 'Quinta', 'Sexta'
 
 router.use(metaOnly);
 router.use('/work', workRoutes);
+router.use('/pay-info', payInfoRoutes);
 
 function money(v: any, label = 'Valor'): number {
   const n = v === null || v === undefined || v === '' ? 0 : Number(v);
@@ -1046,10 +1048,14 @@ router.put('/settings', adminOnly, async (req: AuthRequest, res: Response, next)
     if (b.couponValidityDays !== undefined) data.couponValidityDays = Math.max(1, Math.floor(money(b.couponValidityDays)));
     if (b.fixedSalaries !== undefined) {
       if (!Array.isArray(b.fixedSalaries)) throw new AppError('Salários fixos inválidos', 400);
+      // Quem recebe cada salario fixo (para mostrar os dados de pagamento dessa pessoa): so colaboradores deste espaco.
+      const wsUsers = new Set((await prisma.user.findMany({ where: { workspaceId }, select: { id: true } })).map((u) => u.id));
       data.fixedSalaries = b.fixedSalaries.map((s: any) => {
         const name = text(s?.name);
         if (!name) throw new AppError('Cada salário fixo precisa de um nome', 400);
-        return { name, amount: money(s.amount), startPeriod: period(s.startPeriod), endPeriod: s.endPeriod ? period(s.endPeriod) : null };
+        const userId = s?.userId ? String(s.userId) : null;
+        if (userId && !wsUsers.has(userId)) throw new AppError('Colaborador do salário fixo não encontrado', 400);
+        return { name, amount: money(s.amount), startPeriod: period(s.startPeriod), endPeriod: s.endPeriod ? period(s.endPeriod) : null, userId };
       });
     }
     if (b.defenseShares !== undefined) {

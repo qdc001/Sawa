@@ -280,6 +280,14 @@ httpServer.listen(PORT, async () => {
     console.error('Falha a marcar contratos existentes:', e.message);
   }
 
+  // M.E.T.A: tipos de tarefa novos (Entrega, Reuniao, Onboarding, Seguimento, Sessao). Uma so vez.
+  try {
+    const { migrateMetaTasks } = await import('./lib/metaTasks');
+    await migrateMetaTasks();
+  } catch (e: any) {
+    console.error('Falha a passar as tarefas do M.E.T.A para os tipos novos:', e.message);
+  }
+
   // Comissoes dos estudantes com IVA passam a contar o valor todo (antes descontavam o IVA).
   // Idempotente; os meses com salarios ja pagos ficam como estavam.
   try {

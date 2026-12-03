@@ -9,8 +9,9 @@ import {
   List as ListIcon, RotateCcw, AlertCircle, ExternalLink, Download, Upload,
   Phone, Mail, Users as UsersIcon, Repeat, Briefcase, Circle,
   ChevronLeft, ChevronRight, CheckSquare, Square, MinusSquare,
-  Tags as TagsIcon, Layout, Flag, Clock, User as UserIcon, MessageSquare, FileSpreadsheet,
+  Tags as TagsIcon, Layout, Flag, Clock, User as UserIcon, MessageSquare, FileSpreadsheet, PackageCheck, Presentation, Sparkles,
 } from 'lucide-react';
+import TaskDaySummary from '../components/TaskDaySummary';
 import api, {
   Task, User, Lead, Tag as TagType, Pipeline, Stage, TaskOption,
   DEFAULT_TASK_TYPES, DEFAULT_TASK_PRIORITIES, DEFAULT_TASK_STATUSES, DEFAULT_TASK_RECURRENCES, DEFAULT_TASK_TITLES,
@@ -31,7 +32,10 @@ import TaskConflictDialog, { ExistingTask as ConflictTask } from '../components/
 const TYPE_ICONS: Record<string, any> = {
   CALL: Phone, EMAIL: Mail, MEETING: UsersIcon,
   FOLLOW_UP: Repeat, DEMO: Briefcase, OTHER: Circle,
+  DELIVERY: PackageCheck, SESSION: Presentation, ONBOARDING: Sparkles,
 };
+// Entrega por fazer: destaque a vermelho em todas as vistas.
+const isOpenDelivery = (t: Task) => (t.type as string) === 'DELIVERY' && t.status !== 'COMPLETED' && t.status !== 'CANCELLED';
 
 function isOverdue(task: Task): boolean {
   if (!task.dueAt) return false;
@@ -756,7 +760,8 @@ function AgendaCard({
       className="card p-3 cursor-grab active:cursor-grabbing hover:shadow-md transition-shadow"
       style={{
         opacity: isDragging ? 0.4 : 1,
-        borderLeft: `3px solid ${prio.color || '#94A3B8'}`,
+        borderLeft: isOpenDelivery(task) ? '4px solid #DC2626' : `3px solid ${prio.color || '#94A3B8'}`,
+        background: isOpenDelivery(task) ? '#FEF2F2' : undefined,
         marginBottom: 8,
       }}
     >
@@ -1715,6 +1720,8 @@ export default function TasksPage() {
         </div>
       </div>
 
+      <TaskDaySummary userId={assigneeFilter || currentUser?.id || ''} isMe={!assigneeFilter || assigneeFilter === currentUser?.id} refreshKey={tasks} onPickType={(type) => { setTypeFilter(type); setDateFilter('today'); setView('list'); }} />
+
       {/* Filtros rápidos de data */}
       <div className="px-3 py-2 flex flex-wrap items-center gap-1" style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}>
         {([
@@ -1863,7 +1870,7 @@ export default function TasksPage() {
                 const subDone = (t.subtasks || []).filter((s: any) => s.status === 'COMPLETED').length;
                 const subTotal = (t.subtasks || []).length;
                 return (
-                  <tr key={t.id} className="hover:bg-slate-50" style={{ borderBottom: '1px solid var(--border)', background: selectedIds.has(t.id) ? 'var(--primary-light)' : overdue ? '#FEF2F2' : undefined }}>
+                  <tr key={t.id} className="hover:bg-slate-50" style={{ borderBottom: '1px solid var(--border)', background: selectedIds.has(t.id) ? 'var(--primary-light)' : overdue || isOpenDelivery(t) ? '#FEF2F2' : undefined, boxShadow: isOpenDelivery(t) ? 'inset 4px 0 0 #DC2626' : undefined }}>
                     <td className="px-3 py-2">
                       <button onClick={() => toggleSelect(t.id)}>
                         {selectedIds.has(t.id) ? <CheckSquare size={16} style={{ color: 'var(--primary)' }} /> : <Square size={16} style={{ color: 'var(--text-muted)' }} />}
@@ -1877,7 +1884,8 @@ export default function TasksPage() {
                     </td>
                     <td className="px-3 py-2">
                       <button onClick={() => setEditing(t)} className="text-left hover:underline">
-                        <span style={{ color: 'var(--text-primary)', textDecoration: done ? 'line-through' : 'none', opacity: done ? 0.6 : 1 }}>{t.title}</span>
+                        {isOpenDelivery(t) && <span className="text-[10px] font-bold uppercase mr-1.5 px-1.5 py-0.5 rounded" style={{ background: '#DC2626', color: '#fff' }}>Entrega</span>}
+                        <span style={{ color: isOpenDelivery(t) ? '#991B1B' : 'var(--text-primary)', fontWeight: isOpenDelivery(t) ? 600 : undefined, textDecoration: done ? 'line-through' : 'none', opacity: done ? 0.6 : 1 }}>{t.title}</span>
                       </button>
                       {t.recurrence && <Repeat size={11} className="inline ml-2" style={{ color: 'var(--text-muted)' }} />}
                       {subTotal > 0 && (

@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from 'recharts';
 import api from '../../lib/api';
+import { PayInfoLines, PayInfoRow, usePayInfos } from './FinancePayInfo';
 import {
   CHART_GRID, CHART_TICK, dateLabel, errMsg, Field, FundKey, inputSm, Kpi, Modal, Month, monthLabel, monthShort, mzn, num, pct,
   statusColor, Summary, Td, Th, today, tooltipStyle, WALLETS, YearSelect,
@@ -117,7 +118,7 @@ export function FinanceOverview({ data }: { data: Summary }) {
 const nameKey = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const walletLabel = (w: string) => (w === 'Fisico' ? 'Físico' : w);
 
-type Due = { payee: string; associateId: string | null; due: number; role: string };
+type Due = { payee: string; associateId: string | null; due: number; role: string; userId?: string | null };
 
 // Quem recebe neste mes: associados (comissao), vendas de novos estudantes,
 // salarios fixos e pro-labore.
@@ -129,7 +130,7 @@ function duesFor(month: Month, data: Summary): Due[] {
   }
   if (month.newStudentFee > 0) out.push({ payee: data.settings.perNewStudentName, associateId: null, due: month.newStudentFee, role: `${month.newStudents} novos estudantes` });
   for (const s of data.settings.fixedSalaries) {
-    if (month.period >= s.startPeriod && (!s.endPeriod || month.period <= s.endPeriod)) out.push({ payee: s.name, associateId: null, due: s.amount, role: 'Salário fixo' });
+    if (month.period >= s.startPeriod && (!s.endPeriod || month.period <= s.endPeriod)) out.push({ payee: s.name, associateId: null, due: s.amount, role: 'Salário fixo', userId: s.userId || null });
   }
   if (month.proLabore > 0) out.push({ payee: 'Pró-labore', associateId: null, due: month.proLabore, role: 'Pró-labore' });
   return out;
@@ -154,6 +155,16 @@ function PayrollModal({ period, data, onClose, onSaved }: { period: string; data
     .filter((p) => (d.associateId && p.associateId === d.associateId) || nameKey(p.payee) === nameKey(d.payee))
     .reduce((a, p) => a + p.amount, 0);
   const missing = Math.max(0, month.toPay - month.paid);
+  // Dados de pagamento de cada colaborador (cada um preenche os seus em "Os meus dados de pagamento").
+  const payInfos = usePayInfos(true);
+  const infoFor = (associateId: string | null, payee: string, userId?: string | null): PayInfoRow | undefined => {
+    if (!payInfos) return undefined;
+    const name = nameKey(payee);
+    return (userId && payInfos.find((r) => r.userId === userId))
+      || (associateId && payInfos.find((r) => r.associates.some((a) => a.id === associateId)))
+      || payInfos.find((r) => nameKey(r.name) === name || r.associates.some((a) => nameKey(a.name) === name));
+  };
+  const formInfo = form ? infoFor(form.associateId, form.payee, dues.find((d) => nameKey(d.payee) === nameKey(form.payee))?.userId) : undefined;
 
   const run = async (fn: () => Promise<unknown>, ok = 'Guardado') => {
     setBusy(true);
@@ -177,7 +188,7 @@ function PayrollModal({ period, data, onClose, onSaved }: { period: string; data
   const startPayment = (d?: Due) => setForm({
     payee: d?.payee || '', associateId: d?.associateId || null,
     amount: d ? String(Math.max(0, Math.round((d.due - paidFor(d)) * 100) / 100) || '') : '',
-    wallet: 'M-pesa', date: today(), notes: '',
+    wallet: (d && infoFor(d.associateId, d.payee, d.userId)?.info?.preferred) || 'M-pesa', date: today(), notes: '',
   });
 
   return (
@@ -207,7 +218,10 @@ function PayrollModal({ period, data, onClose, onSaved }: { period: string; data
               const left = d.due - paid;
               return (
                 <tr key={i}>
-                  <Td bold>{d.payee}</Td><Td>{d.role}</Td><Td right>{num(d.due)}</Td><Td right>{num(paid)}</Td>
+                  <Td bold>
+                    {d.payee}
+                    {d.role !== 'Pró-labore' && payInfos && <div className="mt-0.5" style={{ fontWeight: 400 }}><PayInfoLines info={infoFor(d.associateId, d.payee, d.userId)?.info} /></div>}
+                  </Td><Td>{d.role}</Td><Td right>{num(d.due)}</Td><Td right>{num(paid)}</Td>
                   {/* Diferencas de centimos (arredondamento da transferencia) contam como pago. */}
                   <Td right color={left >= 1 ? '#F59E0B' : left <= -1 ? '#0EA5E9' : '#10B981'}>{left >= 1 ? num(left) : left <= -1 ? `+${num(-left)} a mais` : '0'}</Td>
                   <Td>{left >= 1 && <button className="text-xs underline" onClick={() => startPayment(d)}>Registar pagamento</button>}</Td>
@@ -249,6 +263,20 @@ function PayrollModal({ period, data, onClose, onSaved }: { period: string; data
           )}
         </div>
 
+        {payInfos && payInfos.some((r) => r.info) && (
+          <details className="text-sm">
+            <summary className="cursor-pointer font-semibold text-sm">Dados de pagamento dos colaboradores ({payInfos.filter((r) => r.info).length})</summary>
+            <div className="mt-2 space-y-2">
+              {payInfos.filter((r) => r.info).map((r) => (
+                <div key={r.userId} className="p-2 rounded" style={{ border: '1px solid var(--border)' }}>
+                  <p className="text-xs font-semibold mb-0.5">{r.name}{!r.isActive && ' (inactivo)'}</p>
+                  <PayInfoLines info={r.info} />
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+
         {form && (
           <div className="p-3 rounded space-y-2" style={{ border: '1px solid var(--border)' }}>
             <h4 className="font-semibold text-sm">Registar pagamento</h4>
@@ -268,6 +296,12 @@ function PayrollModal({ period, data, onClose, onSaved }: { period: string; data
               <Field label="Data"><input className="input-base" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
             </div>
             <Field label="Observação"><input className="input-base" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
+            {form.payee.trim() && payInfos && (
+              <div className="p-2 rounded" style={{ background: 'var(--surface-2)' }}>
+                <p className="text-[11px] font-medium mb-0.5" style={{ color: 'var(--text-secondary)' }}>Dados de pagamento de {form.payee.trim()}</p>
+                <PayInfoLines info={formInfo?.info} highlight={form.wallet} />
+              </div>
+            )}
             <datalist id="finance-payees">{[...new Set(dues.map((d) => d.payee))].map((n) => <option key={n} value={n} />)}</datalist>
             <div className="flex gap-2">
               <button className="btn btn-primary" disabled={busy || !form.payee.trim() || !(Number(form.amount) > 0)} onClick={savePayment}>Guardar pagamento</button>

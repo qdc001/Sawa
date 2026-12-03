@@ -83,6 +83,48 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
 
 // GET /api/tasks/:id — devolve uma tarefa (usado pelo TaskConflictDialog quando
 // o utilizador aceita editar a tarefa existente e o frontend precisa carrega-la).
+// Inicio do dia de hoje (e de amanha) no fuso do espaco.
+function dayBounds(tz: string) {
+  const now = new Date();
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+    .formatToParts(now).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second);
+  const offset = asUtc - Math.floor(now.getTime() / 1000) * 1000;
+  const start = new Date(Date.UTC(+p.year, +p.month - 1, +p.day) - offset);
+  return { start, end: new Date(start.getTime() + 86400_000), day: `${p.year}-${p.month}-${p.day}` };
+}
+
+// GET /api/tasks/summary?userId=...|all=1 -> resumo de hoje: tarefas abertas para hoje e atrasadas, por tipo.
+// Sem userId: as minhas. Com all=1: de cada pessoa da equipa.
+router.get('/summary', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const workspaceId = req.user!.workspaceId;
+    const ws = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { timezone: true } });
+    const { start, end, day } = dayBounds(ws?.timezone || 'Africa/Maputo');
+    const own = req.user!.viewOnlyOwn && req.user!.role === 'AGENT';
+    const all = req.query.all === '1' && !own;
+    const userId = own ? req.user!.id : (req.query.userId ? String(req.query.userId) : req.user!.id);
+    const where: any = {
+      assignedTo: { workspaceId }, parentTaskId: null, status: { in: ['PENDING', 'IN_PROGRESS'] }, dueAt: { lt: end },
+      ...(all ? {} : { assignedToId: userId }),
+    };
+    const tasks = await prisma.task.findMany({ where, select: { type: true, dueAt: true, assignedToId: true, assignedTo: { select: { name: true } } } });
+    const people = new Map<string, { userId: string; name: string; today: Record<string, number>; overdue: Record<string, number>; todayTotal: number; overdueTotal: number }>();
+    if (!all) {
+      const u = await prisma.user.findFirst({ where: { id: userId, workspaceId }, select: { id: true, name: true } });
+      if (!u) throw new AppError('Colaborador não encontrado', 404);
+      people.set(u.id, { userId: u.id, name: u.name, today: {}, overdue: {}, todayTotal: 0, overdueTotal: 0 });
+    }
+    for (const t of tasks) {
+      if (!people.has(t.assignedToId)) people.set(t.assignedToId, { userId: t.assignedToId, name: t.assignedTo.name, today: {}, overdue: {}, todayTotal: 0, overdueTotal: 0 });
+      const p = people.get(t.assignedToId)!;
+      if (t.dueAt! >= start) { p.today[t.type] = (p.today[t.type] || 0) + 1; p.todayTotal++; }
+      else { p.overdue[t.type] = (p.overdue[t.type] || 0) + 1; p.overdueTotal++; }
+    }
+    res.json({ day, people: [...people.values()].sort((a, b) => b.todayTotal + b.overdueTotal - (a.todayTotal + a.overdueTotal) || a.name.localeCompare(b.name)) });
+  } catch (e) { next(e); }
+});
+
 router.get('/:id', async (req: AuthRequest, res: Response, next) => {
   try {
     const task = await prisma.task.findFirst({

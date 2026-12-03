@@ -9,7 +9,7 @@ export function normalizeWallet(raw: string | null | undefined): Wallet | null {
   return WALLETS.find((w) => w.toLowerCase() === s) || null;
 }
 
-export type FixedSalary = { name: string; amount: number; startPeriod: string; endPeriod?: string | null };
+export type FixedSalary = { name: string; amount: number; startPeriod: string; endPeriod?: string | null; userId?: string | null };
 
 export type FinanceConfig = {
   perNewStudent: number;

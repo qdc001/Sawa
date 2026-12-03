@@ -5,6 +5,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import api from '../../lib/api';
 import { Badge, CHART_GRID, CHART_TICK, dateLabel, errMsg, Field, FixedSalary, inputSm, Kpi, Modal, monthLabel, monthShort, mzn, num, Phase, reloadPhases, setPhasesCache, Settings, Summary, Td, Th, today, tooltipStyle, usePhases, WALLETS, PACKAGE_TIERS, DEFAULT_DEFENSE_SHARES } from './shared';
 import { PHASE_STATES } from './FinanceStudents';
+import { usePayInfos } from './FinancePayInfo';
 
 // ---------- Programa (Painel + Associados + Estatisticas) ----------
 type Academic = {
@@ -606,7 +607,8 @@ export function FinanceSettings({ data, reload }: { data: Summary; reload: () =>
       reload();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
-  const editFixed = (i: number, k: keyof FixedSalary, v: string) => setFixed((p) => p.map((x, j) => (j === i ? { ...x, [k]: k === 'amount' ? Number(v) || 0 : v } : x)));
+  const editFixed = (i: number, k: keyof FixedSalary, v: string) => setFixed((p) => p.map((x, j) => (j === i ? { ...x, [k]: k === 'amount' ? Number(v) || 0 : k === 'userId' ? v || null : v } : x)));
+  const people = usePayInfos(true);
   return (
     <div className="space-y-4">
       <div className="card p-4 space-y-4">
@@ -637,8 +639,12 @@ export function FinanceSettings({ data, reload }: { data: Summary; reload: () =>
           </div>
           <div className="space-y-1.5 overflow-x-auto">
             {fixed.map((x, i) => (
-              <div key={i} className="grid grid-cols-[minmax(140px,1fr)_110px_150px_150px_24px] gap-2 items-center">
+              <div key={i} className="grid grid-cols-[minmax(140px,1fr)_150px_110px_150px_150px_24px] gap-2 items-center">
                 <input className="input-base" style={inputSm} placeholder="Cargo" value={x.name} onChange={(e) => editFixed(i, 'name', e.target.value)} />
+                <select className="input-base" style={inputSm} title="Quem recebe (para ver os dados de pagamento)" aria-label={`Quem recebe o salário de ${x.name || 'cargo'}`} value={x.userId || ''} onChange={(e) => editFixed(i, 'userId', e.target.value)}>
+                  <option value="">Quem recebe?</option>
+                  {(people || []).filter((u) => u.isActive || u.userId === x.userId).map((u) => <option key={u.userId} value={u.userId}>{u.name}</option>)}
+                </select>
                 <input className="input-base" style={inputSm} type="number" min={0} value={x.amount} onChange={(e) => editFixed(i, 'amount', e.target.value)} />
                 <input className="input-base" style={inputSm} type="month" title="Desde" value={x.startPeriod} onChange={(e) => editFixed(i, 'startPeriod', e.target.value)} />
                 <input className="input-base" style={inputSm} type="month" title="Até (opcional)" value={x.endPeriod || ''} onChange={(e) => editFixed(i, 'endPeriod', e.target.value)} />
