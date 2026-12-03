@@ -18,12 +18,14 @@
 
 export const ASSISTANT_NAME = 'Sherone';
 
-// Disciplinas com conteudo na plataforma (28/11). As outras estao em producao:
-// a Sherone diz que ainda nao estao disponiveis e nao vende pacotes delas.
+// Disciplinas com conteudo na plataforma. As outras estao em producao: a Sherone
+// diz que ainda nao estao disponiveis e nao vende pacotes delas.
+// 03/12 (PDF novo dos pacotes): Geografia ja se vende (23 capitulos, resumos e
+// questoes; os videos estao a chegar).
 export const AVAILABLE_SUBJECTS = [
-  'Matemática', 'Física', 'Química', 'Biologia', 'Português', 'História', 'Filosofia',
+  'Matemática', 'Física', 'Química', 'Biologia', 'Português', 'História', 'Filosofia', 'Geografia',
 ] as const;
-export const IN_PRODUCTION_SUBJECTS = ['Geografia', 'Inglês', 'Francês'] as const;
+export const IN_PRODUCTION_SUBJECTS = ['Inglês', 'Francês'] as const;
 
 export const SITE = 'znerd.heysawa.com';
 

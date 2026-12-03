@@ -271,7 +271,7 @@ function examList(st: LeizProState): string[] {
 export function examSubjectsFor(st: LeizProState): string[] {
   return examList(st).filter((s) => isAvailable(s));
 }
-// Disciplinas do exame que ainda estao em producao (28/11: Geografia, Ingles, Frances).
+// Disciplinas do exame que ainda estao em producao (03/12: Ingles e Frances).
 export function missingExamSubjects(st: LeizProState): string[] {
   return examList(st).filter((s) => !isAvailable(s));
 }
@@ -1278,6 +1278,9 @@ function guideFacts(): string {
   const st: LeizProState = { ...INITIAL_STATE };
   const lines: string[] = [packagesTextParts(st).filter((p) => p.trim() !== PDF_MARK && !hasPlaceholders([p])).join(' ')];
   lines.push(`Disciplinas com conteúdo na plataforma: ${AVAILABLE_SUBJECTS.join(', ')}. Ainda em produção (não estão disponíveis, não se vendem): ${IN_PRODUCTION_SUBJECTS.join(', ')}.`);
+  // PDF dos pacotes de 03/12: os dois convites coexistem.
+  lines.push('Geografia: 23 capítulos, com resumos e questões; os vídeos de Geografia ainda estão a chegar.');
+  lines.push('Convites (Prémio Embaixador): há duas formas e as duas contam. 1) Na app, no ecrã "Convidar", o estudante tem o seu link; quando 5 amigos criam conta por esse link, ganha 7 dias de acesso completo nas suas disciplinas. 2) A mensagem pronta com o código de convite (ZN...) que a Sherone manda para reencaminhar: cada colega que escreve à Zona Nerd com esse código conta (5 colegas = 7 dias; 10 = 14 dias; 15 = 30 dias).');
   for (const k of FACT_KEYS) {
     if (!CUR[k]) continue;
     const parts = fill(CUR[k], st, vars(st)).filter((p) => p.trim() !== PDF_MARK && !hasPlaceholders([p]));
