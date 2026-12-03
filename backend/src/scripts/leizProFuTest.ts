@@ -22,7 +22,7 @@ const hm = (x: Date | null | undefined) => {
   const l = new Date(x.getTime() + 2 * 3600_000);
   return `${l.getUTCDate()}/${l.getUTCHours()}h${String(l.getUTCMinutes()).padStart(2, '0')}`;
 };
-const inWindow = (x: Date) => { const h = new Date(x.getTime() + 2 * 3600_000); const v = h.getUTCHours() + h.getUTCMinutes() / 60; return (v >= 8 && v < 9) || (v >= 12 && v < 13) || (v >= 18 && v < 20); };
+const inWindow = (x: Date) => { const h = new Date(x.getTime() + 2 * 3600_000); const v = h.getUTCHours() + h.getUTCMinutes() / 60; return (v >= 8 && v < 10) || (v >= 12 && v < 14) || (v >= 17 && v < 20); }; // janelas de 03/12
 
 const base = (over: Partial<FuInput['last']>, sent = 0, receiptsOff = false): FuInput => ({
   sent, receiptsOff,
@@ -37,7 +37,7 @@ ok(fuDue(base({ status: 'PENDING', deliveredAt: null, readAt: null })) === null,
 ok(fuDue(base({ status: 'FAILED', deliveredAt: null, readAt: null })) === null, 'falhou: nao manda nada');
 // ✓✓ azul: lida as 10h30 -> +3h = 13h30 -> janela seguinte 18h.
 let d = fuDue(base({}));
-ok(!!d && hm(d.at) === '24/18h00' && d.kind === 'fu', '✓✓ azul lida as 10h30: 1.o follow-up as 18h (3 a 4h depois, na janela)', hm(d?.at));
+ok(!!d && hm(d.at) === '24/13h30' && d.kind === 'fu', '✓✓ azul lida as 10h30: 1.o follow-up 3 horas depois (13h30, na janela 12h-14h)', hm(d?.at));
 // Lida as 9h -> 12h.
 d = fuDue(base({ readAt: M(24, 9) }));
 ok(!!d && hm(d.at) === '24/12h00', '✓✓ azul lida as 9h: 1.o follow-up as 12h', hm(d?.at));
@@ -52,31 +52,31 @@ d = fuDue(base({ readAt: M(24, 23) }));
 ok(!!d && hm(d.at) === '25/8h00', '✓✓ azul lida as 23h: dia seguinte as 8h', hm(d?.at));
 // ✓✓ cinzento (enviada as 12h10, entregue): 24h depois, a outra hora do dia -> 25/18h.
 d = fuDue(base({ status: 'DELIVERED', createdAt: M(24, 12, 10), deliveredAt: M(24, 12, 10), readAt: null }));
-ok(!!d && hm(d.at) === '25/18h00' && d.kind === 'fu', '✓✓ cinzento enviada as 12h10: 1.o follow-up 24h depois, a outra hora (18h)', hm(d?.at));
+ok(!!d && hm(d.at) === '25/17h00' && d.kind === 'fu', '✓✓ cinzento enviada as 12h10: 1.o follow-up 24h depois, a outra hora (17h)', hm(d?.at));
 // ✓✓ cinzento enviada as 10h -> 25/12h (10h nao e janela: 24h depois -> 12h).
 d = fuDue(base({ status: 'DELIVERED', readAt: null }));
 ok(!!d && hm(d.at) === '25/12h00', '✓✓ cinzento enviada as 10h: 1.o follow-up no dia seguinte as 12h', hm(d?.at));
 // Um tique que passou a dois tiques mais tarde: conta a partir da entrega.
 d = fuDue(base({ status: 'DELIVERED', createdAt: M(24, 10), deliveredAt: M(25, 9), readAt: null }));
-ok(!!d && hm(d.at) === '26/12h00', '✓ -> ✓✓ entregue no dia seguinte as 9h: conta a partir da entrega (26/12h)', hm(d?.at));
+ok(!!d && hm(d.at) === '26/9h00', '✓ -> ✓✓ entregue no dia seguinte as 9h: conta a partir da entrega (26/9h)', hm(d?.at));
 // 2.o follow-up: o 1.o foi visto -> no dia seguinte.
 d = fuDue(base({ createdAt: M(24, 18), deliveredAt: M(24, 18), readAt: M(24, 18, 30) }, 1));
 // 02/12: pelo menos 20 horas entre follow-ups (antes saia as 8h, 13 horas depois do das 18h).
-ok(!!d && hm(d.at) === '25/18h00' && d.kind === 'fu', '2.o follow-up (1.o visto as 18h): dia seguinte, pelo menos 20 horas depois (18h)', hm(d?.at));
+ok(!!d && hm(d.at) === '25/17h00' && d.kind === 'fu', '2.o follow-up (1.o visto as 18h): dia seguinte, pelo menos 20 horas depois (17h, 23 horas depois)', hm(d?.at));
 // 3.o: dois dias depois.
 d = fuDue(base({ createdAt: M(25, 12), deliveredAt: M(25, 12), readAt: M(25, 12, 5) }, 2));
 ok(!!d && hm(d.at) === '27/8h00' && d.kind === 'fu', '3.o follow-up: dois dias depois as 8h', hm(d?.at));
 // 1.o follow-up continua cinzento (48h sem ver): ultima tentativa e parar.
 d = fuDue(base({ status: 'DELIVERED', createdAt: M(25, 12), deliveredAt: M(25, 12), readAt: null }, 1));
 // 02/12: a despedida a quem nao viu so 48 horas depois do follow-up anterior.
-ok(!!d && d.kind === 'last' && hm(d.at) === '27/18h00', '✓✓ cinzento: ultima tentativa so 48 horas depois, a outra hora', `${d?.kind} ${hm(d?.at)}`);
+ok(!!d && d.kind === 'last' && hm(d.at) === '27/17h00', '✓✓ cinzento: ultima tentativa so 48 horas depois, a outra hora', `${d?.kind} ${hm(d?.at)}`);
 // Depois do 3.o: Reactivacao 16 dias depois.
 d = fuDue(base({ createdAt: M(1, 12), deliveredAt: M(1, 12), readAt: M(1, 13) }, 3));
 ok(!!d && d.kind === 'reactivation' && hm(d.at) === '17/12h00', 'depois do 3.o: Reactivacao 16 dias depois', `${d?.kind} ${hm(d?.at)}`);
 ok(fuDue(base({}, 4)) === null, 'depois da Reactivacao: nada');
 // Confirmacao de leitura desligada: "visto" ao fim de 24h (+3h).
 d = fuDue(base({ status: 'DELIVERED', readAt: null }, 0, true));
-ok(!!d && d.kind === 'fu' && hm(d.at) === '25/18h00', 'leitura desligada: tratar como visto ao fim de 24h', hm(d?.at));
+ok(!!d && d.kind === 'fu' && hm(d.at) === '25/13h01', 'leitura desligada: tratar como visto ao fim de 24h (+3h)', hm(d?.at));
 // Todas as horas dentro das janelas.
 let allIn = true;
 for (let h = 0; h < 24; h++) for (const st of ['READ', 'DELIVERED'] as const) for (let sent = 0; sent < 4; sent++) {
@@ -84,7 +84,7 @@ for (let h = 0; h < 24; h++) for (const st of ['READ', 'DELIVERED'] as const) fo
   if (x && !inWindow(x.at)) { allIn = false; console.log('  fora da janela:', st, h, sent, hm(x.at)); }
   if (x && x.at.getTime() < M(24, h).getTime()) { allIn = false; console.log('  antes da mensagem:', st, h, sent, hm(x.at)); }
 }
-ok(allIn, 'todas as horas calculadas ficam das 8h as 9h, das 12h as 13h ou das 18h as 20h, e nunca antes da mensagem');
+ok(allIn, 'todas as horas calculadas ficam dentro das janelas de envio (8h-10h, 12h-14h, 17h-20h), e nunca antes da mensagem');
 ok(hm(nextSendTime(M(24, 20, 30))) === '25/8h00', 'depois das 20h passa para o dia seguinte (nunca depois das 21h)');
 
 // ---- 2. Textos ----------------------------------------------------------------

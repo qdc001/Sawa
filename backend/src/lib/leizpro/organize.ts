@@ -61,7 +61,10 @@ export async function organizeContacts(workspaceId: string, days = 30): Promise<
       const out = msgs.filter((m) => m.direction === 'OUTBOUND');
       const outText = norm(out.map((m) => m.content || '').join('\n'));
       let inferred: StageKey | null = null;
-      if (/canais de pagamento|871443442|858395481/.test(outText)) inferred = 'chosen';
+      // 03/12: pagamento validado / acesso activo (mensagem da equipa) -> Pago. Antes
+      // ficavam em "Escolheu o pacote" e recebiam follow-ups de pagamento.
+      if (/pagamento (ja )?foi validado|recebemos o (teu )?pagamento|o teu acesso ja esta activ|acesso (ja )?esta activo/.test(outText)) inferred = 'paid';
+      else if (/canais de pagamento|871443442|858395481/.test(outText)) inferred = 'chosen';
       else if (out.some((m) => m.type === 'DOCUMENT' && /pacote/i.test(m.fileName || '')) || /enviar.{0,30}pacotes detalhados/.test(outText)) inferred = 'packages';
       else if (/vontade (para|em) estudar online|comprometid/.test(outText)) inferred = 'presentation';
       else {

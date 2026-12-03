@@ -18,7 +18,9 @@ const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 
 // Janelas de envio, em hora de Maputo: [inicio, fim).
-export const SEND_WINDOWS: Array<[number, number]> = [[8, 9], [12, 13], [18, 20]];
+// 03/12: janelas alargadas (8h-10h, 12h-14h, 17h-20h): com 40 envios por hora, as de
+// 1 hora deixavam follow-ups acumulados de um dia para o outro.
+export const SEND_WINDOWS: Array<[number, number]> = [[8, 10], [12, 14], [17, 20]];
 export const REACTIVATION_DAYS = 16; // "2 a 3 semanas depois"
 
 function localHour(d: Date): number {
