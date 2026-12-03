@@ -1436,6 +1436,16 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
         }
       }
     }
+    // 03/12: com a regra segura e sem pergunta do estudante, o Gemini so confirma a
+    // regra ou passa a equipa (ontem trocava respostas certas: "Formacao de prf" ->
+    // texto do preco; "sim" ao compromisso -> passos da conta em vez dos pacotes).
+    const ruleSure = d.action !== 'handoff' && !ruleDoubt(st, u, d, rawText);
+    const asks = /\?|\b(como|quando|quanto|quantos|quantas|qual|quais|onde|porque|porqu[eê]|posso|podemos|pode|tem|h[aá]|e se|gostaria de saber|quero saber)\b/i.test(rawText);
+    const keepRule = ruleSure && !asks;
+    if (keepRule && String(raw).trim() !== '0') {
+      so.choice = 1;
+      return { d: { ...d, reason: `${d.reason} [Gemini leu; regra segura e sem pergunta: fica a regra]` }, so };
+    }
     if (write && String(raw).trim().toUpperCase() === 'E') {
       so.choice = -1;
       const parts = (Array.isArray(r.json?.resposta) ? r.json.resposta : [r.json?.resposta])
@@ -1459,7 +1469,11 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
       }
       // So volta a pergunta da etapa se a resposta nao tiver nenhuma pergunta (01/12:
       // "Que horas seriam melhores?" levou colado "Posso falar contigo amanha as 9h?").
-      if (!parts.some((p) => p.includes('?')) && stepQuestion && !parts.includes(stepQuestion)
+      // Nem quando a nossa ultima mensagem ja era essa pergunta (03/12: colava de novo a
+      // mensagem anterior, ex. "Vou deixar-te a vontade...").
+      const lastOurs = flat([...history].reverse().find((l) => l.startsWith('Zona Nerd:')) || '');
+      if (stepQuestion && lastOurs.includes(flat(stepQuestion).slice(0, 40))) { /* ja foi dita */ }
+      else if (!parts.some((p) => p.includes('?')) && stepQuestion && !parts.includes(stepQuestion)
         && !timeInDispute(stepQuestion, rawText)) parts.push(stepQuestion);
       so.improvised = parts;
       return {
