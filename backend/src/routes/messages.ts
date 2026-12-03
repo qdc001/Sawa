@@ -232,6 +232,25 @@ router.get('/conversations', async (req: AuthRequest, res: Response, next) => {
         !reactedByTeam(c.lastMessage) &&
         c.lastMessage?.createdAt && new Date(c.lastMessage.createdAt).getTime() >= cutoff,
       );
+      // 03/12: a Leiz decidiu "nao e preciso responder" ("Esta bem", "Obrigada", "Sim"
+      // a uma mensagem que ja marcava o proximo contacto). Nao conta como por
+      // responder. Com includeLeizWaiting=true aparecem na mesma.
+      if (req.query.includeLeizWaiting !== 'true') {
+        const contactIds = [...new Set(conversations.map((c: any) => c.contact?.id).filter(Boolean))] as string[];
+        if (contactIds.length) {
+          const sugs = await prisma.aiSalesSuggestion.findMany({
+            where: { workspaceId: req.user!.workspaceId, contactId: { in: contactIds }, createdAt: { gte: new Date(cutoff) } },
+            orderBy: { createdAt: 'desc' },
+            select: { contactId: true, action: true, createdAt: true },
+          });
+          const latest = new Map<string, { action: string; createdAt: Date }>();
+          for (const s of sugs) if (s.contactId && !latest.has(s.contactId)) latest.set(s.contactId, s);
+          conversations = conversations.filter((c: any) => {
+            const s = c.contact?.id && latest.get(c.contact.id);
+            return !(s && s.action === 'wait' && new Date(s.createdAt).getTime() >= new Date(c.lastMessage.createdAt).getTime());
+          });
+        }
+      }
     }
     if (search) {
       // Normalizar removendo acentos para que "Joao" apanhe "João".
