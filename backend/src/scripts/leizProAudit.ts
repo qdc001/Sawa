@@ -215,6 +215,23 @@ async function main() {
     ok(alreadySaid('Na Zona Nerd, temos conteúdos para as disciplinas do curso no qual pretendes admitir.\n\nOs estudos começam pelos tópicos mais simples.\n\nEstás à vontade para estudar online, pelo telemóvel?', [laura]), 'repeticao: paragrafos copiados da mensagem anterior sao detectados');
   }
 
+  console.log('\n== 03/12: so "ja pagou" conta como pago ==');
+  {
+    const { PAID_RE } = await import('../lib/leizpro/engine');
+    const notPaid = [
+      'Estes são os canais de pagamento 😊 - 871443442 - Absalão Mate. Após o pagamento, peço que mandes o comprovativo por aqui, no WhatsApp. Assim que validarmos o pagamento, o teu acesso fica activo.',
+      'Olá, Marta! 😊 Conseguiste fazer o pagamento? Assim que mandares o comprovativo, activamos o teu acesso no mesmo dia.',
+      'Olá, Juvência. Quando fizeres o pagamento, manda o comprovativo por aqui e eu activo logo. 😊',
+    ];
+    const paid = [
+      'Boas notícias, Afiza! 🎉 O teu pagamento já foi validado e o acesso está activo. Entra em znerd.heysawa.com',
+      'Boas notícias, Maria! 🎉 O teu acesso já está activo: tens todos os capítulos de Matemática e Física até 31 de Dezembro.',
+      'Recebemos o teu pagamento, obrigada!',
+    ];
+    for (const t of notPaid) ok(!PAID_RE.test(t), `nao e pago: "${t.slice(0, 50)}..."`);
+    for (const t of paid) ok(PAID_RE.test(t), `pago: "${t.slice(0, 50)}..."`);
+  }
+
   console.log(`\n==== ${total} verificacoes · ${fails} falhas`);
   if (fails) process.exitCode = 1;
 }

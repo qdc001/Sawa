@@ -2441,7 +2441,17 @@ function nextSendTimeFor(day: Date): Date {
 
 // Passo pela ultima pergunta nossa que corresponde a um texto do guia.
 // Pagamento confirmado numa mensagem nossa.
-const PAID_RE = /\b(pagamento (foi |ja foi )?(validado|confirmado|recebido)|recebemos o (teu )?pagamento|(o teu )?acesso (ja )?(esta |foi |fica )?(activ|ativ|liberad|desbloque)\w*|activamos o teu acesso|ativamos o teu acesso)/i;
+// So frases que dizem que JA pagou. 03/12: "Assim que validarmos o pagamento, o teu
+// acesso fica activo" (canais de pagamento) e "Assim que mandares o comprovativo,
+// activamos o teu acesso" (follow-up) marcavam 21 estudantes como pagos quando a equipa
+// mandava uma mensagem a mao, e a Leiz deixava de lhes responder.
+const PAID_RE_BASE = /\b(pagamento (ja )?(foi |esta )(validado|confirmado|recebido)|recebemos o (teu )?pagamento|(o teu )?acesso (ja )?(esta|foi) (activ|ativ|liberad|desbloque)\w*|acesso ja (esta )?(activ|ativ)\w*)/i;
+export const PAID_RE = {
+  test(text: string): boolean {
+    return norm(text || '').split(/[.!?\n]+/)
+      .some((s) => !/\b(assim que|quando|logo que|apos|depois de|depois que|se (pagares|fizeres|mandares))\b/.test(s) && PAID_RE_BASE.test(s));
+  },
+};
 const INFER_KEYS: Array<[TemplateKey, Step]> = [
   ['paymentChannels', 'paying'], ['askPackage', 'pdf_sent'], ['packagesPdf', 'pdf_sent'], ['liked', 'pdf_sent'],
   ['vaccineCommitment', 'ask_commitment'], ['vaccineOnline', 'ask_online'], ['presencial', 'ask_online'],
