@@ -590,10 +590,29 @@ export async function runPayDayReport(now = new Date()): Promise<void> {
       });
     }
     rows.sort((a, b) => a.day.getTime() - b.day.getTime());
+    // 03/12: numeros do dia no topo. Leads novos = contactos cuja primeira mensagem
+    // (do estudante) chegou hoje; pacote = a Leiz registou "escolheu o pacote" hoje.
+    const inToday = await prisma.message.findMany({
+      where: { direction: 'INBOUND', isInternal: false, createdAt: { gte: dayStart }, contact: { workspaceId } },
+      distinct: ['contactId'], select: { contactId: true },
+    });
+    const inIds = inToday.map((m) => m.contactId).filter((x): x is string => !!x);
+    const older = inIds.length ? await prisma.message.findMany({
+      where: { contactId: { in: inIds }, createdAt: { lt: dayStart } },
+      distinct: ['contactId'], select: { contactId: true },
+    }) : [];
+    const newLeads = inIds.length - older.length;
+    const chose = await prisma.aiSalesSuggestion.findMany({
+      where: { workspaceId, modelUsed: { startsWith: 'leizpro' }, status: { notIn: ['DISCARDED', 'FAILED'] }, createdAt: { gte: dayStart }, reasoning: { contains: 'escolheu o pacote' } },
+      distinct: ['contactId'], select: { contactId: true },
+    });
     const fmt = (d: Date) => d.toLocaleDateString('pt-PT', { timeZone: 'Africa/Maputo', weekday: 'short', day: '2-digit', month: '2-digit' });
-    const head = `📊 *Pagamentos combinados hoje (${fmt(now)})*`;
+    const head = `📊 *Resumo do dia (${fmt(now)})*\n` +
+      `• Leads novos (mandaram mensagem pela 1.ª vez): *${newLeads}*\n` +
+      `• Escolheram pacote: *${chose.length}*\n` +
+      `• Confirmaram a data de pagamento: *${rows.length}*`;
     const body = rows.length
-      ? `${rows.length} estudante${rows.length > 1 ? 's disseram' : ' disse'} quando paga${rows.length > 1 ? 'm' : ''}:\n` +
+      ? `*Pagamentos combinados hoje:*\n` +
         rows.map((r) => `• ${r.name} (…${r.last4})${r.pkg ? ` · ${r.pkg}` : ''} · paga ${fmt(r.day)}`).join('\n')
       : 'Hoje nenhum estudante disse quando paga.';
     try {
