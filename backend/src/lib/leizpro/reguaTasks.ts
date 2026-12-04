@@ -122,6 +122,17 @@ export async function syncPayTask(workspaceId: string, contactId: string, st: Le
       return;
     }
     if (sent || reactivation) return;
+    // 03/12: tarefa nova so se nao houve ja um follow-up de pagamento recente (a mao ou
+    // fechado pela equipa). Antes, ao reler a conversa, recriava "Follow-up de pagamento"
+    // com data antiga para quem tinha acabado de receber a pergunta (Keta, Samuel).
+    const since = new Date(Date.now() - 2 * 86_400_000);
+    const recentDone = existing.some((x) => x.status === 'COMPLETED' && x.createdAt >= since);
+    const recentManual = await prisma.message.findFirst({
+      where: { contactId, direction: 'OUTBOUND', isInternal: false, createdAt: { gte: since }, NOT: { status: 'FAILED' },
+        OR: [{ content: { contains: 'pagamento', mode: 'insensitive' } }, { content: { contains: 'comprovativo', mode: 'insensitive' } }] },
+      select: { id: true },
+    });
+    if (recentDone || recentManual) return;
     const lead = await prisma.lead.findFirst({ where: { workspaceId, contactId }, orderBy: { createdAt: 'desc' }, select: { id: true, assignedToId: true } });
     const assignee = lead?.assignedToId || (await prisma.user.findFirst({
       where: { workspaceId, role: { in: ['OWNER', 'ADMIN'] } }, orderBy: { createdAt: 'asc' }, select: { id: true },
