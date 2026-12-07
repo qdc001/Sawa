@@ -1466,6 +1466,14 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
         so.improvised = parts;
         return { d: sendPackages(st, `comprometido (o Gemini leu um sim): envio dos pacotes (Passo 1.5.3) [${so.motive}]`), so };
       }
+      // 07/12 (Naila): nas etapas antes do compromisso o Gemini tambem saltava para os
+      // passos da conta. Fica a resposta do guia para a etapa (ex.: vacina do online).
+      if (['diagnosis', 'connection', 'ask_online'].includes(st.step) && /criar conta|cria a tua conta/i.test(parts.join(' '))
+        && d.action !== 'handoff' && d.action !== 'wait' && !hasPlaceholders(d.parts)) {
+        so.choice = -1;
+        so.improvised = parts;
+        return { d: { ...d, reason: `${d.reason} [o Gemini saltou para a criacao da conta antes do tempo: fica a resposta do guia]` }, so };
+      }
       const bad = so.confidence === 'baixa' ? 'confianca baixa' : checkImprovised(parts, facts, [rawText, ...history.slice(-6)].join(' '));
       if (bad) {
         so.rejected = bad;
