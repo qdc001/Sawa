@@ -122,7 +122,11 @@ export function parseTimeChoice(text: string, offered: Slot[] | null, now = new 
 
   // Hora sem dia: hoje se ainda da (pelo menos 15 min a frente), senao amanha.
   if (dayOffset === null) {
-    const today = fromLocal(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate(), hour, minute);
+    // A hora de uma proposta, sem dia ("9h e muito puxado" a "amanha as 9h"), e essa
+    // proposta: de manha, antes das 9h, lia-se "hoje as 9h" (07/12).
+    const same = (offered || []).find((s) => { const l = toLocal(new Date(s.iso)); return l.getUTCHours() === hour && l.getUTCMinutes() === minute; });
+    if (same) return { kind: 'slot', at: new Date(same.iso) };
+    const today =fromLocal(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate(), hour, minute);
     dayOffset = today.getTime() >= now.getTime() + 15 * 60_000 ? 0 : 1;
   }
   const at = fromLocal(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + dayOffset, hour, minute);

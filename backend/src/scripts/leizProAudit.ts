@@ -232,6 +232,19 @@ async function main() {
     for (const t of paid) ok(PAID_RE.test(t), `pago: "${t.slice(0, 50)}..."`);
   }
 
+  // 07/12: de manha (antes das 9h), "9h" sem dia lia-se "hoje as 9h" em vez da proposta.
+  {
+    console.log('\n== Hora da proposta sem dia, a qualquer hora do dia');
+    const { parseTimeChoice } = await import('../lib/leizpro/schedule');
+    const offer = [{ iso: '2026-12-08T07:00:00.000Z', label: 'amanhã às 9h' }];
+    for (const nowIso of ['2026-12-07T06:10:00.000Z', '2026-12-07T13:00:00.000Z', '2026-12-07T19:30:00.000Z']) {
+      const tc: any = parseTimeChoice('9h é será muito puxado para mim', offer, new Date(nowIso));
+      ok(tc.kind === 'slot' && tc.at.toISOString() === offer[0].iso, `"9h" e a proposta (agora ${nowIso.slice(11, 16)} UTC)`, JSON.stringify(tc));
+    }
+    const tc2: any = parseTimeChoice('Às 15h', offer, new Date('2026-12-07T06:10:00.000Z'));
+    ok(tc2.kind === 'slot' && tc2.at.toISOString() === '2026-12-07T13:00:00.000Z', '"As 15h" de manha -> hoje as 15h', JSON.stringify(tc2));
+  }
+
   // 07/12: sem o Gemini, "Vou sim!" / "Irei" / "Darei o meu maximo" iam para a equipa.
   {
     console.log('\n== Sim ao compromisso sem o modelo');

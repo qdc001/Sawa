@@ -924,7 +924,9 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
       if (st.regua && (st.lastKey === 'packagesPdf' || st.lastKey === 'consultFamily' || st.lastKey === 'otherTime'
         || (['clarifyPrefix', 'repeatPrefix'].includes(st.lastKey || '') && st.lastQuestion === 'packagesPdf'))) {
         let tc = parseTimeChoice(rawText, st.offered);
-        if (tc.kind === 'day_only' && !/\bnao\b/.test(text)) {
+        // "Mesmo agora, pode ser!" quer decidir ja, nao marcar "hoje as 9h" (07/12, de manha).
+        const nowWord = /\b(agora|ja mesmo|agora mesmo|mesmo agora)\b/.test(text) && !/\d/.test(text);
+        if (tc.kind === 'day_only' && !nowWord && !/\bnao\b/.test(text)) {
           const h = new Date(new Date(st.regua.startAt).getTime() + 2 * 3600_000).getUTCHours(); // hora de Maputo
           const t2 = parseTimeChoice(`${rawText} as ${h}h`, st.offered);
           if (t2.kind === 'slot' || t2.kind === 'out_of_hours') tc = { kind: 'slot', at: t2.at };
