@@ -141,7 +141,19 @@ export async function reguaSentCount(contactId: string, startAt: string): Promis
     },
     select: { sentMessageIds: true },
   });
-  return rows.filter((r) => Array.isArray(r.sentMessageIds) && (r.sentMessageIds as any[]).length > 0).length;
+  // 07/12: com a regua activa, os contactos tambem saem como follow-ups por etapa
+  // (leizpro:etapa); sem os contar, "Régua 2/3" ficava atrasada para sempre
+  // (11 tarefas de 04/12 com a mensagem ja enviada).
+  const etapa = await prisma.aiSalesSuggestion.findMany({
+    where: {
+      contactId, modelUsed: 'leizpro:etapa',
+      status: { in: ['SENT', 'APPROVED', 'EDITED'] },
+      createdAt: { gte: new Date(new Date(startAt).getTime() - 3600_000) },
+    },
+    select: { sentMessageIds: true },
+  });
+  const sent = (xs: { sentMessageIds: unknown }[]) => xs.filter((r) => Array.isArray(r.sentMessageIds) && (r.sentMessageIds as any[]).length > 0).length;
+  return Math.min(3, sent(rows) + sent(etapa));
 }
 
 // Etapa "Follow-up de pagamento" quando o follow-up foi mesmo enviado.

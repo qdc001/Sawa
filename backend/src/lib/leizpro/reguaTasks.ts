@@ -127,8 +127,13 @@ export async function syncPayTask(workspaceId: string, contactId: string, st: Le
     // com data antiga para quem tinha acabado de receber a pergunta (Keta, Samuel).
     const since = new Date(Date.now() - 2 * 86_400_000);
     const recentDone = existing.some((x) => x.status === 'COMPLETED' && x.createdAt >= since);
+    // 07/12: tambem conta a pergunta do pagamento feita a mao depois do dia combinado,
+    // ou ate 2 dias antes dele, mesmo ha mais de 2 dias (14 tarefas recriadas com a
+    // data de 04-05/12 para quem tinha recebido a pergunta a 03/12).
+    const agreed = new Date(new Date(active.at).getTime() - 2 * 86_400_000);
+    const manualSince = agreed < since ? agreed : since;
     const recentManual = await prisma.message.findFirst({
-      where: { contactId, direction: 'OUTBOUND', isInternal: false, createdAt: { gte: since }, NOT: { status: 'FAILED' },
+      where: { contactId, direction: 'OUTBOUND', isInternal: false, createdAt: { gte: manualSince }, NOT: { status: 'FAILED' },
         OR: [{ content: { contains: 'pagamento', mode: 'insensitive' } }, { content: { contains: 'comprovativo', mode: 'insensitive' } }] },
       select: { id: true },
     });
