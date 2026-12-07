@@ -160,7 +160,14 @@ export async function syncPayStage(workspaceId: string, contactId: string, st: L
 
 // Etapa "Régua n" conforme os contactos ja enviados.
 export async function syncReguaStage(workspaceId: string, contactId: string, st: LeizProState): Promise<void> {
-  if (!st.regua) return;
+  // 07/12: quem recebeu os pacotes sem regua (antes de ela existir, ou depois de
+  // falar com a equipa) recebe os follow-ups por etapa do pacote; tambem contam
+  // para "Régua 1/2/3" (228 leads ficavam em "Pacotes enviados").
+  if (!st.regua) {
+    const n = st.step === 'pdf_sent' && st.fu?.stage === 'package' ? Math.min(st.fu.n || 0, 3) : 0;
+    if (n > 0) await moveToStage(workspaceId, contactId, n >= 3 ? 'regua3' : n === 2 ? 'regua2' : 'regua1').catch(() => {});
+    return;
+  }
   const n = await reguaSentCount(contactId, st.regua.startAt);
   if (n <= 0) return;
   await moveToStage(workspaceId, contactId, n >= 3 ? 'regua3' : n === 2 ? 'regua2' : 'regua1').catch(() => {});

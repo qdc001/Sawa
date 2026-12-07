@@ -34,6 +34,14 @@ import { syncReguaTasks, syncPayTask } from './reguaTasks';
 import { WELCOME_RE, parseWelcome, accessDue, accessStale } from './access';
 import { inSendWindow } from './fuTiming';
 
+// Mensagem do estudante "tratada": a Sherone decidiu nao responder (wait), ou a
+// resposta dela ficou 24 h por aprovar e foi descartada (07/12: "Crt", "dou-te
+// resposta amanha" a seguir aos pacotes -> a regua ficava parada para sempre;
+// Deise, Skyny). Perguntas ("?") continuam a parar o follow-up.
+const HANDLED_OR = [
+  { action: 'wait', status: 'APPROVED' as const },
+  { status: 'DISCARDED' as const, errorDetail: { startsWith: 'Descartada: mais de 24 horas' } },
+];
 const PROACTIVE = ['leizpro:regua', 'leizpro:etapa', 'leizpro:pagamento', 'leizpro:acesso-msg'];
 const WARMUP_UNTIL = new Date('2026-12-03T00:00:00+02:00');
 export const PACE = { gapMin: 6, gapJitter: 4, perHour: 8, perDay: 40 };
@@ -388,7 +396,7 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           const lastAny = await prisma.message.findFirst({ where: { contactId: r.contactId, isInternal: false }, orderBy: { createdAt: 'desc' }, select: { direction: true, createdAt: true } });
           // "Sim" ao dia combinado (a Sherone decidiu nao responder) nao e estar a espera.
           const handledIn = lastAny?.direction === 'INBOUND' && !!(await prisma.aiSalesSuggestion.findFirst({
-            where: { contactId: r.contactId, modelUsed: { startsWith: 'leizpro' }, action: 'wait', status: 'APPROVED', createdAt: { gte: lastAny.createdAt } }, select: { id: true },
+            where: { contactId: r.contactId, modelUsed: { startsWith: 'leizpro' }, createdAt: { gte: lastAny.createdAt }, OR: HANDLED_OR }, select: { id: true },
           }));
           const lo = await prisma.message.findFirst({
             where: { contactId: r.contactId, direction: 'OUTBOUND', isInternal: false, NOT: { status: 'FAILED' } },
@@ -401,7 +409,7 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           // mensagem nao e dos canais nem um follow-up de pagamento) -> sem tarefa atrasada.
           if (st.step === 'paying' && (waiting || !lo || !lastOutFitsStage('pay', lo.content || ''))) await syncPayTask(r.workspaceId, r.contactId, st, true);
         }
-        if (st.regua && st.step === 'pdf_sent') {
+        if (st.step === 'pdf_sent') {
           // "Régua n" so quando o contacto foi mesmo enviado (aprovado ou automatico).
           await syncReguaStage(r.workspaceId, r.contactId, st);
         }
@@ -422,7 +430,7 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           });
           if (/\?/.test(lastIn?.content || '')) continue;
           const handled = await prisma.aiSalesSuggestion.findFirst({
-            where: { contactId: r.contactId, modelUsed: { startsWith: 'leizpro' }, action: 'wait', status: 'APPROVED', createdAt: { gte: last.createdAt } },
+            where: { contactId: r.contactId, modelUsed: { startsWith: 'leizpro' }, createdAt: { gte: last.createdAt }, OR: HANDLED_OR },
             select: { id: true },
           });
           if (!handled) continue;

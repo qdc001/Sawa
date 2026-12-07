@@ -2371,6 +2371,23 @@ export async function handBackToLeiz(workspaceId: string, contactId: string, lea
       regua = { startAt: first.toISOString(), sent: Math.min(sentAfter.length, REGUA_DAYS.length) };
       summary += `; regua: ${regua.sent} de ${REGUA_DAYS.length} contactos ja enviados`;
     }
+    // 07/12 (Helena, Paulo, Sadia): os pacotes foram mandados a mao com "Posso falar
+    // contigo hoje as 18h...?" e a conversa voltou a Leiz sem regua: o contacto das
+    // 18h nunca saia. A hora proposta nessa mensagem passa a ser o inicio da regua.
+    if (!regua) {
+      const ask = outs.slice(0, pdfIdx + 3).find((m) => /posso falar contigo (hoje|amanh[aã])/i.test(m.content || ''));
+      const mm = ask && (ask.content || '').match(/posso falar contigo ((?:hoje|amanh[aã]) [aà]s? \d{1,2}(?:[h:]\d{0,2})?)/i);
+      if (ask && mm) {
+        const tc = parseTimeChoice(mm[1], null, ask.createdAt);
+        // So se ainda nao passou mais de um dia (nao mandar contactos atrasados de uma vez).
+        if (tc.kind === 'slot' && tc.at.getTime() > Date.now() - 86_400_000) {
+          const label = slotLabel(tc.at);
+          regua = { startAt: tc.at.toISOString(), sent: 0 };
+          st = { ...st, offered: [{ iso: tc.at.toISOString(), label }] };
+          summary += `; regua a partir de ${label}`;
+        }
+      }
+    }
   }
   const next: LeizProState = {
     ...st, retries: 0, fu: regua ? null : fuHit, regua,
