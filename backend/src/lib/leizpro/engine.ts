@@ -1457,6 +1457,15 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
       so.choice = -1;
       const parts = (Array.isArray(r.json?.resposta) ? r.json.resposta : [r.json?.resposta])
         .map((p: unknown) => String(p ?? '').trim()).filter(Boolean);
+      // 07/12 (Helena e outros): a resposta ao compromisso que a regra nao percebeu
+      // ("Vou dar, vou me esforcar") e um sim. O Gemini escrevia os passos da conta (ou
+      // os precos), mas o guia manda os pacotes (Passo 1.5.3).
+      if (st.step === 'ask_commitment' && !asks && !/\bnao\b/.test(norm(rawText))
+        && /criar conta|cria a tua conta|znerd\.heysawa\.com|super nerd|pacote|disciplinas tem o teu exame/i.test(parts.join(' '))) {
+        so.choice = -1;
+        so.improvised = parts;
+        return { d: sendPackages(st, `comprometido (o Gemini leu um sim): envio dos pacotes (Passo 1.5.3) [${so.motive}]`), so };
+      }
       const bad = so.confidence === 'baixa' ? 'confianca baixa' : checkImprovised(parts, facts, [rawText, ...history.slice(-6)].join(' '));
       if (bad) {
         so.rejected = bad;
