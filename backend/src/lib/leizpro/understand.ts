@@ -116,10 +116,12 @@ const RULES: Array<[Intent, RegExp]> = [
   ['duvida', /^(tem|ha|existe|existem|quantos|quantas|quais|qual|como|o que|e possivel|da para|posso)\b.*\?\s*$/],
 ];
 
-const YES = /^(si+m+|xim|s|claro|garanto|prometo|com toda a certeza|absolutamente|sem duvida|estou dispost[oa]|estou comprometid[oa]|estou mesmo|estou sim|tou sim|to sim|vamos|vamos nessa|conta comigo|afirmativo|positivo|de certeza|ss|sss|estou|sim estou|com certeza|ok|okay|pode ser|bora|yes|isso|consigo|posso|pode|manda|quero|aceito|combinado|certo|tou|to|estou pronto|estou pronta|sim sim|esta bem|ta bem|beleza|fixe|perfeito|entendido|percebi|percebido)\b/;
+// 07/12: "Vou sim!", "Irei", "Darei o meu maximo", "Claro que vou" so se percebiam com o Gemini;
+// sem ele (quota/erro) a conversa passava a equipa como "resposta vaga ao compromisso".
+const YES = /^(vou sim|irei sim|irei|darei|vou dar|vou me (esforcar|dedicar)|claro que (sim|vou)|com certeza que sim|e claro que sim|si+m+|xim|s|claro|garanto|prometo|com toda a certeza|absolutamente|sem duvida|estou dispost[oa]|estou comprometid[oa]|estou mesmo|estou sim|tou sim|to sim|vamos|vamos nessa|conta comigo|afirmativo|positivo|de certeza|ss|sss|estou|sim estou|com certeza|ok|okay|pode ser|bora|yes|isso|consigo|posso|pode|manda|quero|aceito|combinado|certo|tou|to|estou pronto|estou pronta|sim sim|esta bem|ta bem|beleza|fixe|perfeito|entendido|percebi|percebido)\b/;
 // "Estou ocupado", "tou cansado", "estou sem condicoes": comecam como um sim ("estou") mas nao sao.
 export const NOT_YES = /\b(nao|nem|falid\w*|lis[oa]|tes[oa]|dinheiro|massa|condic\w*|ocupad\w*|doente|cansad\w*|dificil|depois|mais tarde|zero|duro|apertad\w*|sem tempo|sem (dinheiro|massa|condic\w*)|fora|viajar|a trabalhar|no trabalho|na escola|nas aulas|em aula\w*|na aula|a estudar|na rua|a conduzir|a pensar|a ver|a decidir|a analisar|indecis\w*|ligar|liga|ligue|chamada|hospital|internad\w*|luto|faleceu|morreu|funeral|acidente|desist\w*|cancelar|parar|desmotivad\w*|desanimad\w*|(na|em|com|tenho|ainda tenho) (duvida|duvidas)|se (tiver|der|calhar|puder)|foto\w*|respond\w*|(estou|tou|to) mal|mal de bolso|bolso|stress\w*)\b/;
-const NO = /^(nao|n|ainda nao|agora nao|talvez|depende|vou tentar|vou pensar|vou ver|vou analisar|deixa(-me)? ver|deixa me ver|mais ou menos|nem por isso|acho que nao)\b/;
+const NO = /^(nao|n|ainda nao|agora nao|talvez|depende|vou tentar|vou pensar|vou ver|vou analisar|irei (tentar|pensar|ver|analisar)|deixa(-me)? ver|deixa me ver|mais ou menos|nem por isso|acho que nao)\b/;
 
 function ruleIntent(text: string): Intent | null {
   const t = norm(text).trim();

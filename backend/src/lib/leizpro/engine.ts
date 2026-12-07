@@ -907,7 +907,7 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     case 'ask_commitment':
       if (u.intent === 'sim') return sendPackages(st, 'comprometido: envio dos pacotes (Passo 1.5.3)');
       // "Darei o meu melhor", "muito comprometido", "me comprometo" (varredura de 01/12).
-      if (/\b((darei|vou dar|quero dar|dou|irei dar) (o )?(meu )?melhor|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*)\b/.test(text)
+      if (/\b((darei|vou dar|quero dar|dou|irei dar) (o )?(meu )?melhor|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*|claro que vou|vou sim|irei sim|darei (o )?(meu )?maximo|vou me (esforcar|dedicar|empenhar))\b/.test(text)
         && !/\b(nao (estou|vou|consigo|sei)|duvida\w*|talvez)\b/.test(text)) {
         return sendPackages(st, 'comprometido (frase longa): envio dos pacotes (Passo 1.5.3)');
       }

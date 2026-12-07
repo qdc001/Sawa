@@ -232,6 +232,19 @@ async function main() {
     for (const t of paid) ok(PAID_RE.test(t), `pago: "${t.slice(0, 50)}..."`);
   }
 
+  // 07/12: sem o Gemini, "Vou sim!" / "Irei" / "Darei o meu maximo" iam para a equipa.
+  {
+    console.log('\n== Sim ao compromisso sem o modelo');
+    for (const t of ['Vou sim!', 'Irei', 'Darei o meu máximo', 'Darei até o duplo', 'Irei sim']) {
+      const u = await understand(t, '', null as any, [], { skipModel: true } as any);
+      ok(u.intent === 'sim', `"${t}" e sim (deu ${u.intent})`);
+    }
+    for (const t of ['Vou tentar', 'Irei pensar', 'Irei sim, mas estou ocupado']) {
+      const u = await understand(t, '', null as any, [], { skipModel: true } as any);
+      ok(u.intent === 'nao', `"${t}" nao e sim (deu ${u.intent})`);
+    }
+  }
+
   console.log(`\n==== ${total} verificacoes · ${fails} falhas`);
   if (fails) process.exitCode = 1;
 }
