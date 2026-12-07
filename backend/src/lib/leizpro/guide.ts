@@ -202,9 +202,9 @@ export const T = {
   ],
   // "JA DISSE QUANDO CONSIGO PAGAR" (Fluxo 5): a data vai para a equipa.
   payLater: [
-    'Combinado, [NOME]! 😊 Sem problema nenhum.',
+    'Combinado, [NOME]! 😊 Fico à espera do teu comprovativo {quando}.',
     'Até lá, continuas a estudar o capítulo 1 de todas as disciplinas, grátis. E acompanha também as nossas redes:\n📘 Facebook: facebook.com/share/19ruvHyDHy\n📸 Instagram: @absalaolavimon\n🎵 TikTok: Absalao Mate | Zona Nerd',
-    'Nesse dia falo contigo para ver como estás. Pode ser? 😊',
+    'Se tiveres alguma dificuldade com o pagamento, diz-me. 😊',
   ],
 
   // ---- Follow-ups por etapa (guia v31) -----------------------------------------

@@ -245,6 +245,25 @@ async function main() {
     ok(tc2.kind === 'slot' && tc2.at.toISOString() === '2026-12-07T13:00:00.000Z', '"As 15h" de manha -> hoje as 15h', JSON.stringify(tc2));
   }
 
+  // 07/12: a resposta a "pago na terca" repete o dia ("Fico a espera do teu comprovativo na terca-feira").
+  {
+    console.log('\n== Dia prometido do pagamento na resposta');
+    const { payPromiseLabel } = await import('../lib/leizpro/engine');
+    const { payDayAt } = await import('../lib/leizpro/fuTiming');
+    const now = new Date('2026-12-07T14:20:00.000Z'); // segunda, 16h20 em Maputo
+    const cases: [string, string][] = [['na terca feira', 'amanhã'], ['amanha', 'amanhã'], ['so na sexta', 'na sexta-feira'],
+      ['no sabado', 'no sábado'], ['dia 20', 'no dia 20'], ['no fim do mes', 'no fim do mês'], ['quando receber', 'quando conseguires']];
+    for (const [t, want] of cases) {
+      const got = payPromiseLabel(t, payDayAt(t, now), now);
+      ok(got === want, `"${t}" -> "${want}"`, got);
+    }
+    const sat = new Date('2026-12-05T07:13:00.000Z'); // sabado de manha
+    ok(payPromiseLabel('segunda', payDayAt('segunda', sat), sat) === 'na segunda-feira', '"Segunda" ao sabado -> "na segunda-feira"', payPromiseLabel('segunda', payDayAt('segunda', sat), sat));
+    const d = runTurn({ ...B, step: 'paying', pkg: 'Pacote B (390 MZN)', lastKey: 'paymentChannels', lastQuestion: 'paymentChannels' } as any, 'Pago na sexta', undefined as any);
+    const dd: any = d instanceof Promise ? await d : d;
+    ok(dd.next?.lastKey !== 'payLater' || !dd.parts.some((p: string) => /\{quando\}/.test(p)), 'payLater sem {quando} por preencher', JSON.stringify(dd.parts));
+  }
+
   // 07/12: sem o Gemini, "Vou sim!" / "Irei" / "Darei o meu maximo" iam para a equipa.
   {
     console.log('\n== Sim ao compromisso sem o modelo');

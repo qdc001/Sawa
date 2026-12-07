@@ -53,7 +53,7 @@ export const TEXT_META: Record<TemplateKey, Meta> = {
   payFollowup: { group: '3c. Follow-ups por etapa', label: 'Etapa 3.2 (canais de pagamento sem comprovativo): 1.º follow-up (no dia seguinte ao que disse que pagava, às 12h; sem dia, 1 dia depois de ver)', help: `${FU_HELP} {pacote} é o pacote escolhido (ex.: Pacote B (390 MZN)).`, vars: ['pacote'], questionLast: true },
   fuPay2: { group: '3c. Follow-ups por etapa', label: 'Etapa 3.2: 2.º follow-up (3 dias depois do 1.º)', help: `${FU_HELP} {pacote} é o pacote escolhido.`, vars: ['pacote'], questionLast: true },
   fuPay3: { group: '3c. Follow-ups por etapa', label: 'Etapa 3.2: 3.º follow-up (5 dias depois do 2.º, fecho)', help: FU_HELP, vars: ['pacote'] },
-  payLater: { group: '5. Modo Super Nerd e pagamento', label: 'Diz quando consegue pagar', help: 'Quando o estudante diz que paga mais tarde ("só no fim do mês"). A data vai para a equipa registar.' },
+  payLater: { group: '5. Modo Super Nerd e pagamento', label: 'Diz quando consegue pagar', help: 'Quando o estudante diz que paga mais tarde ("só no fim do mês"). {quando} é o dia que ele disse ("na terça-feira", "amanhã", "no dia 15", "no fim do mês"; sem dia: "quando conseguires"). O 1.º follow-up de pagamento sai no dia seguinte, às 12h.', vars: ['quando'] },
   fuCheckIn1: { group: '3c. Follow-ups por etapa', label: 'Contacto combinado (agora não / hesitou / conta criada): 1.º follow-up', help: FU_HELP, questionLast: true },
   fuCheckIn2: { group: '3c. Follow-ups por etapa', label: 'Contacto combinado: 2.º follow-up', help: FU_HELP, questionLast: true },
   fuCheckIn3: { group: '3c. Follow-ups por etapa', label: 'Contacto combinado: 3.º follow-up (despedida)', help: FU_HELP },

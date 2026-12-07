@@ -171,6 +171,22 @@ function vars(st: LeizProState): Record<string, string> {
   };
 }
 
+// Dia em que o estudante disse que paga, para a resposta: "hoje", "amanhã",
+// "na terça-feira", "no sábado", "no dia 15", "no fim do mês"; sem dia, "quando conseguires".
+// `followAt` e o 1.o follow-up (payDayAt: dia seguinte ao prometido, as 12h).
+export function payPromiseLabel(text: string, followAt: Date | null, now = new Date()): string {
+  if (!followAt) return 'quando conseguires';
+  if (/\b(fim|final) do mes\b/.test(text)) return 'no fim do mês';
+  const loc = (x: Date) => new Date(x.getTime() + 2 * 3600_000);
+  const p = loc(new Date(followAt.getTime() - 86_400_000));
+  const n = loc(now);
+  const diff = Math.round((Date.UTC(p.getUTCFullYear(), p.getUTCMonth(), p.getUTCDate()) - Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate())) / 86_400_000);
+  if (diff <= 0) return 'hoje';
+  if (diff === 1) return 'amanhã';
+  if (diff <= 6) return ['no domingo', 'na segunda-feira', 'na terça-feira', 'na quarta-feira', 'na quinta-feira', 'na sexta-feira', 'no sábado'][p.getUTCDay()];
+  return `no dia ${p.getUTCDate()}`;
+}
+
 function say(key: TemplateKey, st: LeizProState, nextStep: Step, reason: string, extra: Record<string, string> = {}): Decision {
   const advanced = nextStep !== st.step;
   return {
@@ -748,7 +764,10 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     // "Conseguiste fazer o pagamento?" no dia seguinte).
     const later = new Date(Date.now() + 3 * 86_400_000).toISOString();
     const pf = day ? { at: day.toISOString(), sent: false, day: day.toISOString() } : { at: later, sent: false };
-    const d = say('payLater', { ...st, payFollow: pf }, 'paying', 'diz quando consegue pagar ("JA DISSE QUANDO CONSIGO PAGAR")');
+    // 07/12: a resposta repete o dia prometido ("Fico a espera do teu comprovativo na
+    // terca-feira"); o follow-up sai no dia seguinte a esse.
+    const d = say('payLater', { ...st, payFollow: pf }, 'paying', 'diz quando consegue pagar ("JA DISSE QUANDO CONSIGO PAGAR")',
+      { quando: payPromiseLabel(text, day, new Date()) });
     d.notify = `diz quando consegue pagar${st.pkg ? ` o ${st.pkg}` : ''}: "${rawText.trim().slice(0, 100)}"`
       + (day ? ` (1.o follow-up ${day.toLocaleDateString('pt-PT', { timeZone: 'Africa/Maputo', weekday: 'long', day: 'numeric', month: 'long' })}, as 12h)` : ' (sem dia concreto: follow-ups pelas regras dos tiques)');
     return d;
