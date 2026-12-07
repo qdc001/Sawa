@@ -2143,9 +2143,28 @@ async function contextFromMessages(contactId: string, st: LeizProState, until?: 
 // Gera o proximo contacto da regua para um estudante (chamado pelo agendador).
 // Em modo supervisionado fica PENDING (sugestao para aprovar).
 export async function generateLeizProFollowup(opts: { workspaceId: string; contactId: string; leadId?: string | null }) {
-  const st = await loadState(opts.workspaceId, opts.contactId);
+  let st = await loadState(opts.workspaceId, opts.contactId);
   const due = reguaDue(st);
   if (!due || due.getTime() > Date.now()) return null;
+  // 07/12: regua atrasada (parada dias e retomada): so sai o contacto mais recente
+  // ja vencido, nunca dois seguidos (Miguel recebeu o 1 e o 2 com 3 minutos de
+  // intervalo). A despedida nao sai como primeiro contacto.
+  {
+    const start = new Date(st.regua!.startAt).getTime();
+    let latest = st.regua!.sent;
+    while (latest + 1 < REGUA_DAYS.length && start + REGUA_DAYS[latest + 1] * 86_400_000 <= Date.now()
+      && !(latest + 1 === REGUA_DAYS.length - 1 && st.regua!.sent === 0)) latest++;
+    if (latest > st.regua!.sent) st = { ...st, regua: { ...st.regua!, sent: latest } };
+  }
+  // Nunca dois follow-ups automaticos a menos de 20 horas um do outro.
+  const recentFu = await prisma.aiSalesSuggestion.findFirst({
+    where: {
+      contactId: opts.contactId, modelUsed: { in: ['leizpro:regua', 'leizpro:etapa', 'leizpro:pagamento'] },
+      status: { in: ['SENT', 'APPROVED', 'EDITED', 'PENDING'] }, createdAt: { gte: new Date(Date.now() - 20 * 3_600_000) },
+    },
+    select: { id: true },
+  });
+  if (recentFu) return null;
   const n = st.regua!.sent;
   const followupKey = `${st.regua!.startAt}#${n}`;
   // Ja gerado (ex.: descartado pela equipa = parar a regua): nao repetir.
