@@ -275,6 +275,12 @@ async function main() {
       const u = await understand(t, '', null as any, [], { skipModel: true } as any);
       ok(u.intent === 'nao', `"${t}" nao e sim (deu ${u.intent})`);
     }
+    // 08/12 (Clotilde, Enola): frases de compromisso -> pacotes.
+    const commit: LeizProState = { ...B, step: 'ask_commitment', lastKey: 'vaccineCommitment', lastQuestion: 'vaccineCommitment' };
+    for (const t of ['Sim pretendo dar o melhor pra conseguir nos exames', 'Irei fazer de tudo para dar o melhor de mim', 'Farei de tudo']) {
+      const dd: any = (await runTurn(commit, t)).d;
+      ok(dd?.next?.step === 'pdf_sent', `"${t}" -> pacotes`, `${dd?.next?.step} ${dd?.reason}`);
+    }
   }
 
   console.log(`\n==== ${total} verificacoes · ${fails} falhas`);

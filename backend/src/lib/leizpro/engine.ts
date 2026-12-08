@@ -171,6 +171,9 @@ function vars(st: LeizProState): Record<string, string> {
   };
 }
 
+// Frases de compromisso ("darei o meu melhor", "pretendo dar o melhor", "farei de tudo").
+const COMMIT_RE = /\b((darei|vou dar|quero dar|dou|irei dar|pretendo dar|tenciono dar) (o )?(meu )?melhor|(farei|vou fazer|irei fazer) de tudo|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*|claro que vou|vou sim|irei sim|darei (o )?(meu )?maximo|vou me (esforcar|dedicar|empenhar))\b/;
+
 // Dia em que o estudante disse que paga, para a resposta: "hoje", "amanhã",
 // "na terça-feira", "no sábado", "no dia 15", "no fim do mês"; sem dia, "quando conseguires".
 // `followAt` e o 1.o follow-up (payDayAt: dia seguinte ao prometido, as 12h).
@@ -926,7 +929,7 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     case 'ask_commitment':
       if (u.intent === 'sim') return sendPackages(st, 'comprometido: envio dos pacotes (Passo 1.5.3)');
       // "Darei o meu melhor", "muito comprometido", "me comprometo" (varredura de 01/12).
-      if (/\b((darei|vou dar|quero dar|dou|irei dar) (o )?(meu )?melhor|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*|claro que vou|vou sim|irei sim|darei (o )?(meu )?maximo|vou me (esforcar|dedicar|empenhar))\b/.test(text)
+      if (COMMIT_RE.test(text)
         && !/\b(nao (estou|vou|consigo|sei)|duvida\w*|talvez)\b/.test(text)) {
         return sendPackages(st, 'comprometido (frase longa): envio dos pacotes (Passo 1.5.3)');
       }
@@ -1510,6 +1513,18 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
         // paragrafo, com as nossas mensagens (o Gemini copiava so o fim da anterior).
         const kept = parts.filter((p) => !alreadySaid(p, history));
         if (kept.length) parts.splice(0, parts.length, ...kept);
+      }
+      // 08/12 (Clotilde): sim ao compromisso + pergunta ("Qual e o horario?"). O Gemini
+      // respondia a pergunta e a conversa ficava no compromisso (sem pacotes; dia seguinte
+      // voltava a perguntar "vais mesmo dar o teu melhor?"). Agora: a resposta a
+      // pergunta e logo a seguir os pacotes (Passo 1.5.3).
+      const committed = d.next?.step === 'pdf_sent' || COMMIT_RE.test(norm(rawText)) || /^(sim|claro|com certeza)\b/.test(norm(rawText));
+      if (st.step === 'ask_commitment' && committed && !/\bnao\b/.test(norm(rawText))) {
+        const pk = d.next?.step === 'pdf_sent' && d.action !== 'handoff' ? d : sendPackages(st, 'comprometido e com uma pergunta: envio dos pacotes (Passo 1.5.3)');
+        const answer = parts.filter((p) => !/\?\s*$/.test(p.trim())
+          && !/compromisso|dar o (teu|seu) melhor|criar conta|cria a tua conta|c[oó]digo que chega/i.test(p));
+        so.improvised = answer;
+        return { d: { ...pk, parts: [...answer, ...pk.parts], reason: `${pk.reason} [respondeu tambem a pergunta: ${so.motive}]` }, so };
       }
       // So volta a pergunta da etapa se a resposta nao tiver nenhuma pergunta (01/12:
       // "Que horas seriam melhores?" levou colado "Posso falar contigo amanha as 9h?").
