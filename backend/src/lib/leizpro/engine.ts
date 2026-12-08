@@ -223,7 +223,25 @@ function wait(st: LeizProState, reason: string, next?: Partial<LeizProState>): D
 function lastQuestionText(st: LeizProState): string | null {
   if (!st.lastQuestion) return null;
   const parts = fill(CUR[st.lastQuestion], st, vars(st));
-  return parts[parts.length - 1] || null;
+  const last = parts[parts.length - 1] || null;
+  // 08/12 (Edimilson): depois de um follow-up / contacto da regua, a pergunta da etapa
+  // era a mensagem inteira, colada no fim da resposta ("...nao renova sozinho. Ola,
+  // Edimilson! 😊 Ja viste os pacotes?"). Destes, fica so a pergunta, sem cumprimento.
+  if (last && /^(fu|regua)/.test(st.lastQuestion)) return followupQuestion(last);
+  return last;
+}
+
+export function followupQuestion(text: string): string | null {
+  let s = text.replace(/\s*Sherone, Znerd\.?\s*$/i, '').trim();
+  s = s.replace(/^(ol[aá]|oi|bom dia|boa tarde|boa noite)\b[^!?.\n]*[!.]\s*(😊\s*)?/i, '').trim();
+  const paras = s.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const q = [...paras].reverse().find((p) => p.includes('?'));
+  if (!q) return null;
+  // Do paragrafo, so as frases a partir da primeira pergunta ("Lembrei-me de ti. Ja decidiste...?").
+  const sentences = q.match(/[^.!?]+[.!?]+(\s*[\u{1F300}-\u{1FAFF}☀-➿]\s*)?/gu) || [q];
+  const firstQ = sentences.findIndex((x) => x.includes('?'));
+  const out = sentences.slice(Math.max(0, firstQ)).join('').trim();
+  return out ? out.charAt(0).toUpperCase() + out.slice(1) : null;
 }
 
 // Resposta que a Sherone nao percebe: passa logo a equipa (sem repetir a

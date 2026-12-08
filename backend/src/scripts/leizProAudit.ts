@@ -245,6 +245,19 @@ async function main() {
     ok(tc2.kind === 'slot' && tc2.at.toISOString() === '2026-12-07T13:00:00.000Z', '"As 15h" de manha -> hoje as 15h', JSON.stringify(tc2));
   }
 
+  // 08/12 (Edimilson): depois de um follow-up, a pergunta colada era a mensagem inteira com "Ola, X!".
+  {
+    console.log('\n== Pergunta da etapa depois de um follow-up');
+    const { followupQuestion } = await import('../lib/leizpro/engine');
+    const cases: [string, string][] = [
+      ['Olá, Edimilson! 😊 Já viste os pacotes com calma? Já decidiste com qual pacote vais ficar?', 'Já viste os pacotes com calma? Já decidiste com qual pacote vais ficar?'],
+      ['Olá, Ana! 😊 Ficou alguma dúvida sobre os pacotes? Para 2 disciplinas, o que faz mais sentido para ti: 1 mês ou 2 meses?', 'Ficou alguma dúvida sobre os pacotes? Para 2 disciplinas, o que faz mais sentido para ti: 1 mês ou 2 meses?'],
+      ['Olá, Ana! 😊\n\nEstive a ajudar uma estudante que também vai fazer Direito.\n\nLembrei-me de ti. Já decidiste com qual pacote vais ficar?\n\nSherone, Znerd.', 'Já decidiste com qual pacote vais ficar?'],
+    ];
+    for (const [t, want] of cases) { const got = followupQuestion(t); ok(got === want, `"${t.slice(0, 40)}..." -> so a pergunta`, String(got)); }
+    ok(followupQuestion('Olá, Ana. Vou deixar-te à vontade. 😊 O capítulo 1 continua grátis.') === null, 'sem pergunta -> nada colado');
+  }
+
   // 07/12: a resposta a "pago na terca" repete o dia ("Fico a espera do teu comprovativo na terca-feira").
   {
     console.log('\n== Dia prometido do pagamento na resposta');
