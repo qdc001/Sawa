@@ -169,6 +169,17 @@ export const T = {
   takeYourTime: [
     'Claro, [NOME]! 😊 Vê com calma. Falamos {opcao1} para me dizeres com qual pacote vais ficar.',
   ],
+  // "Pacote 3", "o segundo pacote": o numero nao diz a letra (a ordem muda entre o PDF e o
+  // texto), por isso confirma a letra com a lista (auditoria 08/12).
+  pkgWhich: [
+    'Só para confirmar, [NOME]: qual é a letra do pacote? 😊',
+    '📘 *Pacote A*: 1 disciplina, 1 mês: *270 MZN*\n📚 *Pacote B*: 2 disciplinas, 1 mês: *390 MZN*\n🎯 *Pacote C*: 1 disciplina, 2 meses: *430 MZN*\n🏆 *Pacote D*: 2 disciplinas, 2 meses: *570 MZN*',
+    'Diz-me só a letra: A, B, C ou D.',
+  ],
+  // "Nao quero", "nao estou interessado" depois dos pacotes: despedida, sem mais follow-ups.
+  notInterested: [
+    `Sem problema, [NOME]. 😊 Obrigada por me dizeres.\n\nO capítulo 1 de todas as disciplinas continua grátis em ${SITE}, para estudares quando quiseres.\n\nSe mudares de ideias, é só escreveres aqui. Boa preparação! 💪`,
+  ],
   // Resposta durante a regua (ou "ja decidi"): volta a pergunta do pacote.
   askPackage: [
     'Boa, [NOME]! 😊 Com qual dos pacotes vais ficar?',
@@ -500,6 +511,10 @@ export const T = {
   installments: [
     'O pagamento é feito de uma só vez, [NOME], pelo pacote que escolheres (1 ou 2 meses), e não renova sozinho. 😊',
     'Se o valor for difícil de uma vez, o Pacote A (1 disciplina, 1 mês) é o mais leve: 270 MZN.',
+  ],
+  // "Quantas horas por dia tenho de estudar?" (so factos do guia: ao teu ritmo, algumas horas por dia)
+  studyHours: [
+    'Não há um horário fixo, [NOME]. 😊 Estudas ao teu ritmo, quando quiseres, mas o ideal é dedicares algumas horas por dia: um capítulo de cada vez, com o vídeo, o resumo e as perguntas tipo exame.',
   ],
   // Pergunta o preco antes dos pacotes (online/compromisso): o valor numa frase e segue o passo.
   priceShort: [

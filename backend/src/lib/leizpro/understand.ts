@@ -23,7 +23,7 @@ export type Intent =
   | 'escolhe_pacote' | 'criar_conta' | 'conta_criada' | 'gostou' | 'esqueci_senha' | 'trocar_disciplinas'
   | 'acesso_acabou' | 'paguei_errado' | 'como_funciona' | 'outro'
   // auditoria de 08/12 (745 conversas)
-  | 'onde_fica' | 'prestacoes';
+  | 'onde_fica' | 'prestacoes' | 'horas_estudo';
 
 export type Understanding = {
   intent: Intent;
@@ -103,7 +103,9 @@ const RULES: Array<[Intent, RegExp]> = [
   ['horario_apoio', /\b(horario|que horas (sao|e) as aulas|videochamada|assistencia|explicador)\b/],
   ['telemovel_fraco', /\b(telemovel|celular|smartphone) (fraco|lento|velho)\b|\binternet (cara|fraca)\b|\b(sem|poucos) megas\b/],
   ['partilhar_conta', /\b(partilhar|dividir|usar a mesma) (a )?conta\b/],
-  ['cobre_exame', /\b(cobre tudo|sai no exame|cai no exame|vem no exame)\b/],
+  // "Vai ter exames anteriores?" (auditoria 08/12): o texto do guia fala dos exames anteriores.
+  ['cobre_exame', /\b(cobre tudo|sai no exame|cai no exame|vem no exame|(exames?|provas?|testes?) (anteriores|passad[oa]s|antig[oa]s|dos anos anteriores|de anos anteriores|de admissao anteriores|resolvid[oa]s))\b/],
+  ['horas_estudo', /\b((quantas|qtas) horas|quanto tempo|quantos minutos) (por dia|por semana|devo estudar|tenho (de|que) estudar|preciso (de )?estudar|de estudo|e preciso|vou estudar)\b|\bhoras por dia\b|\bquanto tempo por dia\b/],
   ['universidade_fora', /\b(nao (vejo|tem|encontro) (a )?minha universidade|minha universidade nao)/],
   ['indicar_amigo', /\b(conheco alguem|tenho (um|uma) (amigo|amiga|colega)|meu (amigo|colega) (tambem )?quer|minha (amiga|colega) (tambem )?quer)/],
   // ("garantir um 15 valores" nao e perguntar se vai passar)

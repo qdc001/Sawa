@@ -96,7 +96,7 @@ const OBJECTION_KEYS: TemplateKey[] = [
   'isFree', 'whyAsk', 'expensive', 'paymentSafe', 'friendReferral', 'coversExam', 'willIPass', 'noUniversity',
   'weakPhone', 'shareAccount', 'payOtherPerson', 'lives', 'accessProblem', 'emailCode', 'forgotPassword',
   'changeSubjects', 'linkProblem', 'presencial', 'howOnline', 'schedule', 'tooBasic', 'nonText',
-  'whereOnline', 'installments', 'priceShort',
+  'whereOnline', 'installments', 'priceShort', 'studyHours',
 ];
 
 // ---- Activacao --------------------------------------------------------------
@@ -563,6 +563,7 @@ function objection(u: Understanding, st: LeizProState, text = ''): Decision | nu
     gratis: ['isFree', 'pergunta se e gratis / se tem taxas'],
     onde_fica: ['whereOnline', 'pergunta onde fica a Zona Nerd: e 100% online'],
     prestacoes: ['installments', 'pergunta se pode pagar em prestacoes'],
+    horas_estudo: ['studyHours', 'pergunta quantas horas por dia tem de estudar'],
   };
   if (u.intent === 'sem_dinheiro') return noMoney(st, text);
   // Depois de perguntar porque prefere o presencial: o motivo (o modelo le-o
@@ -752,6 +753,19 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     return superNerd(s2, 'escolheu disciplinas/duracao');
   }
 
+  // "Nao quero", "nao estou interessado" depois dos pacotes: despedida e sem mais
+  // follow-ups (auditoria 08/12: recebia "Enquanto decides... falamos amanha?").
+  if (['pdf_sent', 'followup'].includes(st.step)
+      && /^(nao,? )?(obrigad[oa],? )?(nao (quero|estou interessad[oa]|tenho interesse|me interessa|vou querer|vou continuar|preciso)( mais)?( nada| isso| nenhum pacote| os pacotes| pagar)?(,? obrigad[oa])?|nao vou pagar nada|desisto|desisti|ja nao (quero|preciso|estou interessad[oa])|perdi o interesse)\W*$/.test(text)) {
+    const closed: LeizProState = { ...st, regua: st.regua ? { ...st.regua, sent: REGUA_DAYS.length } : null, offered: [], fuAt: null, fu: null, payFollow: null };
+    return say('notInterested', closed, 'followup', 'nao quer / nao esta interessado: despedida, sem mais follow-ups');
+  }
+  // "Pacote 3", "o segundo pacote": confirma a letra com a lista (a ordem do PDF nao e a do texto).
+  if (['pdf_sent', 'followup'].includes(st.step) && !u.pkg
+      && /\bpacote\s*(n[o.º°]?\s*)?[1-4]\b|\b(primeiro|segundo|terceiro|quarto|ultimo|1o|2o|3o|4o) pacote\b|^(o |quero o |fico com o )?(primeiro|segundo|terceiro|quarto|ultimo)\W*$/.test(text)) {
+    if (st.lastKey === 'pkgWhich') return handoff(st, `disse o pacote por numero outra vez ("${rawText.trim().slice(0, 40)}"): a equipa confirma`);
+    return say('pkgWhich', st, 'pdf_sent', 'disse o pacote por numero: confirma a letra');
+  }
   // Depois dos pacotes, "A" sozinho tambem e uma escolha (auditoria 08/12: ia para a equipa).
   if (!u.pkg && ['pdf_sent', 'followup'].includes(st.step) && /^(o |a )?(pacote )?a\W*$/.test(text)) {
     u = { ...u, pkg: 'A', intent: 'escolhe_pacote' };
@@ -1308,7 +1322,7 @@ export type SecondOpinion = {
 
 // Perguntas que a propria regra ja responde ("quanto custa?", "e seguro pagar?").
 const QUESTION_INTENTS: Intent[] = [
-  'pergunta_preco', 'duvida', 'como_funciona', 'pagamento_seguro', 'horario_apoio', 'cobre_exame', 'instalar_app', 'onde_fica', 'prestacoes',
+  'pergunta_preco', 'duvida', 'como_funciona', 'pagamento_seguro', 'horario_apoio', 'cobre_exame', 'instalar_app', 'onde_fica', 'prestacoes', 'horas_estudo',
   'gratis', 'porque_pergunta', 'e_ia', 'partilhar_conta', 'telemovel_fraco', 'vidas', 'problema_acesso', 'problema_link',
   'problema_codigo', 'esqueci_senha', 'super_nerd', 'universidade_fora', 'pagar_outra_pessoa', 'nao_percebi',
   'criar_conta', 'trocar_disciplinas', 'quer_pagar', 'escolhe_pacote', 'prefere_presencial', 'nao_abriu',
@@ -1571,7 +1585,7 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
     // Auditoria 08/12: perguntas que a regra ja responde com o texto do guia ("Onde ficam?",
     // "prestacoes?", "quanto e?", "e por chamada?", "Sim + pergunta") ficam com a regra.
     const answeredByGuide = d.action !== 'handoff' && (d.reason.includes('[respondeu tambem a pergunta:')
-      || ['whereOnline', 'installments', 'priceShort', 'priceList'].includes(String(d.next.lastKey))
+      || ['whereOnline', 'installments', 'priceShort', 'priceList', 'studyHours', 'coversExam', 'pkgWhich'].includes(String(d.next.lastKey))
       || /pergunta se e por chamada/.test(d.reason));
     const keepRule = (ruleSure && !asks) || answeredByGuide;
     if (keepRule && String(raw).trim() !== '0') {
@@ -1628,6 +1642,17 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
           && !/compromisso|dar o (teu|seu) melhor|criar conta|cria a tua conta|c[oó]digo que chega/i.test(p));
         so.improvised = answer;
         return { d: { ...pk, parts: [...answer, ...pk.parts], reason: `${pk.reason} [respondeu tambem a pergunta: ${so.motive}]` }, so };
+      }
+      // Auditoria 08/12: o mesmo no online ("Sim, mas da para estudar a noite?"): a resposta
+      // a pergunta e logo a seguir a vacina do compromisso (nao repetir "estas a vontade online?").
+      const onlineYes = d.next?.step === 'ask_commitment' || /^(sim|claro|com certeza|estou|tou|to|yes|ok|okay|tudo bem|sem problema|nao tem problema|pode ser|por mim)\b/.test(norm(rawText));
+      if (st.step === 'ask_online' && onlineYes && !/^(nao|n)\b/.test(norm(rawText)) && !NOT_YES.test(norm(rawText).replace(/^(sim|ok|claro)\W*/, '').split(/[.?!]/)[0])) {
+        const nx = d.next?.step === 'ask_commitment' && d.action !== 'handoff' ? d : decide(st, { ...u, intent: 'sim', intentSource: 'rule' }, 'sim');
+        if (nx.next.step === 'ask_commitment' && nx.action === 'send_text') {
+          const answer = parts.filter((p) => !/\?\s*$/.test(p.trim()) && !/estudar online|à vontade|a vontade|compromisso|dar o (teu|seu) melhor/i.test(p));
+          so.improvised = answer;
+          return { d: { ...nx, parts: [...answer, ...nx.parts], reason: `${nx.reason} [respondeu tambem a pergunta: ${so.motive}]` }, so };
+        }
       }
       // So volta a pergunta da etapa se a resposta nao tiver nenhuma pergunta (01/12:
       // "Que horas seriam melhores?" levou colado "Posso falar contigo amanha as 9h?").

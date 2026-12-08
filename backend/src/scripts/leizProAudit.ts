@@ -4,7 +4,7 @@
 // Uso: OLLAMA_URL=http://127.0.0.1:1 DATABASE_URL=postgresql://x:y@localhost:5432/z \
 //      npx ts-node --transpile-only src/scripts/leizProAudit.ts
 
-import { runTurn, reguaTurn, checkImprovised, fuStageOf, INITIAL_STATE, type LeizProState } from '../lib/leizpro/engine';
+import { runTurn, reguaTurn, reguaDue, checkImprovised, fuStageOf, INITIAL_STATE, type LeizProState } from '../lib/leizpro/engine';
 import { proposeSlots } from '../lib/leizpro/schedule';
 import { understand, recommendPackage } from '../lib/leizpro/understand';
 import { splitForTemplate } from '../lib/metaCloud';
@@ -376,6 +376,30 @@ async function main() {
       ok(!/presencial/i.test(o.parts.join(' ')), '"Onde ficam?" nao recebe o texto do presencial');
       const w = await run({ ...B, step: 'pdf_sent', lastKey: 'askPackage', lastQuestion: 'askPackage' }, 'Vou passar?');
       ok(!/honesto/.test(w.parts.join(' ')), 'Sherone no feminino ("sincera", nao "honesto")');
+    }
+    // "Pacote 3": confirma a letra; a resposta com a letra segue para o pagamento.
+    {
+      const d = await run(PDF2, 'Pacote 3');
+      ok(d.next.lastKey === 'pkgWhich' && /A, B, C ou D/.test(d.parts.join(' ')), '"Pacote 3" -> confirma a letra', `${d.next.lastKey} ${d.reason}`);
+      const d2 = await run(d.next, 'C');
+      ok(d2.next.step === 'paying' && String(d2.next.pkg).startsWith('Pacote C'), '... "C" -> Pacote C e canais', `${d2.next.step} ${d2.next.pkg}`);
+      const d3 = await run(PDF2, 'Quero o segundo pacote');
+      ok(d3.next.lastKey === 'pkgWhich', '"Quero o segundo pacote" -> confirma a letra', d3.reason);
+    }
+    // "Nao quero": despedida e sem mais follow-ups.
+    for (const [st, t] of [[PDF2, 'Não quero'], [REG, 'Não estou interessada'], [PDF2, 'Não vou pagar nada'], [REG, 'Não quero, obrigado']] as const) {
+      const d = await run(st, t);
+      ok(d.next.lastKey === 'notInterested' && fuStageOf(d.next) === null && !reguaDue(d.next), `"${t}" -> despedida, sem follow-ups`, `${d.next.lastKey} ${d.reason}`);
+    }
+    ok((await run(PDF2, 'Não quero agora')).next.lastKey !== 'notInterested', '"Nao quero agora" continua a ser "agora nao"');
+    // "Sim + pergunta" com resposta no guia (exames anteriores, horas por dia).
+    for (const [st, t, want, next] of [
+      [COM, 'Sim. Mas vai ter exames anteriores?', /exames anteriores/, 'pdf_sent'],
+      [COM, 'Sim, quantas horas por dia?', /algumas horas por dia/, 'pdf_sent'],
+      [ONL, 'Sim, quantas horas por dia tenho de estudar?', /algumas horas por dia/, 'ask_commitment'],
+    ] as const) {
+      const d = await run(st, t);
+      ok(d.next.step === next && want.test(d.parts.join(' ')), `"${t}" -> responde e segue`, `${d.next.step} ${d.reason}`);
     }
   }
 
