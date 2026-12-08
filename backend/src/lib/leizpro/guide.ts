@@ -164,6 +164,11 @@ export const T = {
     'Posso falar contigo {opcao1} para me dizeres com qual pacote vais ficar?',
   ],
 
+  // "Ainda a ver", "vou analisar", "deixa avaliar" logo depois dos pacotes: confirma o
+  // contacto ja proposto (auditoria 08/12: recebia "agora nao" e outra hora).
+  takeYourTime: [
+    'Claro, [NOME]! 😊 Vê com calma. Falamos {opcao1} para me dizeres com qual pacote vais ficar.',
+  ],
   // Resposta durante a regua (ou "ja decidi"): volta a pergunta do pacote.
   askPackage: [
     'Boa, [NOME]! 😊 Com qual dos pacotes vais ficar?',
@@ -333,7 +338,7 @@ export const T = {
     'O nosso foco é ensinar bem a matéria de cada disciplina, do mais simples ao mais complexo, passo a passo. Para treinar, tens perguntas tipo exame, de exames anteriores.',
   ],
   willIPass: [
-    'Vou ser honesto contigo, [NOME].',
+    'Vou ser sincera contigo, [NOME].',
     'A Zona Nerd dá o conteúdo, o método e a prática. Mas quem estuda és tu.\n\nSe dedicares algumas horas por dia, as tuas probabilidades aumentam muito.',
     'Não prometemos admissões garantidas. Prometemos uma preparação sólida e organizada.',
   ],
@@ -486,6 +491,25 @@ export const T = {
   // Colega que diz que veio da parte de alguem, sem codigo (ou com um que nao existe).
   referralWho: [
     'Quem te mandou a mensagem? Tens o código de convite dessa pessoa?',
+  ],
+  // "Onde ficam?", "onde estao localizados?" (auditoria 08/12: recebia "porque preferes o presencial?")
+  whereOnline: [
+    'A Zona Nerd é 100% online, [NOME]. 😊 Não há um sítio para ir: estudas pelo telemóvel, onde estiveres e quando quiseres.',
+  ],
+  // "Paga-se em prestacoes?" (so factos do guia: pagamento unico, nao renova, Pacote A o mais leve)
+  installments: [
+    'O pagamento é feito de uma só vez, [NOME], pelo pacote que escolheres (1 ou 2 meses), e não renova sozinho. 😊',
+    'Se o valor for difícil de uma vez, o Pacote A (1 disciplina, 1 mês) é o mais leve: 270 MZN.',
+  ],
+  // Pergunta o preco antes dos pacotes (online/compromisso): o valor numa frase e segue o passo.
+  priceShort: [
+    'O capítulo 1 de todas as disciplinas é grátis, [NOME]. 😊 Para os capítulos seguintes há o modo Super Nerd: de 270 MZN (1 disciplina, 1 mês) a 570 MZN (2 disciplinas, 2 meses), pagos uma só vez.',
+  ],
+  // Pergunta o preco depois dos pacotes: a tabela, sem perguntar de novo quantas disciplinas.
+  priceList: [
+    'Claro, [NOME]! 😊 Estes são os pacotes do modo Super Nerd:',
+    '🏆 *Pacote D*: 2 disciplinas, 2 meses: *570 MZN*\n🎯 *Pacote C*: 1 disciplina, 2 meses: *430 MZN*\n📚 *Pacote B*: 2 disciplinas, 1 mês: *390 MZN*\n📘 *Pacote A*: 1 disciplina, 1 mês: *270 MZN*\n\nDisciplina a mais: +150 MZN (1 mês) ou +320 MZN (2 meses). Pagas uma vez e não renova sozinho.',
+    'Com qual dos pacotes vais ficar?',
   ],
   // "E gratis?", "tem taxas?", "afinal nao e mahala?"
   isFree: [

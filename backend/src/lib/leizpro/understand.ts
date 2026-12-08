@@ -21,7 +21,9 @@ export type Intent =
   | 'vazio' | 'gratis' | 'porque_pergunta' | 'e_ia' | 'quer_agora'
   // v26
   | 'escolhe_pacote' | 'criar_conta' | 'conta_criada' | 'gostou' | 'esqueci_senha' | 'trocar_disciplinas'
-  | 'acesso_acabou' | 'paguei_errado' | 'como_funciona' | 'outro';
+  | 'acesso_acabou' | 'paguei_errado' | 'como_funciona' | 'outro'
+  // auditoria de 08/12 (745 conversas)
+  | 'onde_fica' | 'prestacoes';
 
 export type Understanding = {
   intent: Intent;
@@ -60,6 +62,8 @@ const RULES: Array<[Intent, RegExp]> = [
   // "Estou a conversar com IA ou com uma pessoa?": a equipa decide a resposta.
   ['e_ia', /\b(ia|inteligencia artificial|robo|robot|bot|chatbot|uma pessoa|pessoa real|humano|maquina)\b.*\?|\b(es|e|sao) (uma )?(ia|robo|bot|maquina)\b/],
   // "Afinal nao e mahala?", "tem taxas?": a resposta do guia e a conta gratis.
+  // "Paga-se em prestacoes?" (auditoria 08/12: caia no "e gratis?" por causa do "paga-se").
+  ['prestacoes', /\b(prestac\w*|parcela\w*|aos poucos|pagar (metade|uma parte)|uma (parte|metade) agora|pago (uma|metade) agora)\b/],
   ['gratis', /\b(e gratis|e gratuito|gratuit[oa]|de graca|mahala|nao e gratis|sem pagar nada|tem (taxa|taxas|custos?)|tem que pagar|e preciso pagar|paga-se|(quero|queria|posso|gostava de) (testar|experimentar|ver como e)( antes| primeiro)?|testar antes|experimentar antes)\b/],
   // "E necessario?", "para que?": explicar porque perguntamos.
   ['porque_pergunta', /^(e )?(mesmo )?necessario\b|\b(pra|para) que (e|serve|precisas|queres|precisa)\b|\bporque (perguntas|queres saber|precisas de saber)\b/],
@@ -73,7 +77,7 @@ const RULES: Array<[Intent, RegExp]> = [
   ['conta_criada', /\b(ja (criei|fiz|tenho) (a )?(minha )?conta|conta (ja )?(esta )?criada|ja me registei|ja me cadastrei|ja estou dentro|ja entrei)\b|^(pronto,? )?(ja )?criei\W*$|^(pronto,? )?ja (esta|ta)( feito| criada)?\W*$/],
   ['criar_conta', /\b(quero criar|como (crio|faco|criar) (a )?conta|ajuda(-me)? a criar|vamos criar|criar (a )?conta (agora|ja|hoje))\b/],
   ['gostou', /\b(gostei|adorei|muito bom|e bom|esta bom demais|interessante|top|excelente|percebi bem)\b/],
-  ['como_funciona', /\b(como (e|funciona) (estudar |o estudo |as aulas )?online|como (e que )?funciona( a zona nerd| isso| isto| a plataforma| as aulas)?\W*$)/],
+  ['como_funciona', /\b(como (e|funciona) (estudar |o estudo |as aulas )?online|como (e que )?funciona( a zona nerd| isso| isto| a plataforma| as aulas)?\W*$|como (e que )?(vai|vao|ira) (funcionar|ser as aulas|ser o estudo)|como funcionam as aulas)/],
   // "Ja paguei mas nao abriu" (Passo 4.3): passa para a equipa verificar.
   ['nao_abriu', /\b(paguei|pagamento|comprovativo)\b.*\b(nao (abriu|activou|ativou|abre|recebi|chegou)|ainda nao|nada)\b/],
   ['ja_pagou', /\b(ja (paguei|transferi|fiz o pagamento|enviei o dinheiro|mandei o dinheiro)|comprovativo)\b|(?<!nao |nao ainda |ainda nao )\b(paguei|transferi|fiz a transferencia|fiz o pagamento)\b|^(pronto,? )?(ja,? )?mandei\b/],
@@ -86,7 +90,7 @@ const RULES: Array<[Intent, RegExp]> = [
   ['problema_acesso', /\b(criar (a )?conta|pede conta|nao consigo (entrar|aceder|acessar|criar)|volta ao inicio|nao entra)\b/],
   ['instalar_app', /\b(instal|apk|play ?store|baixar a app|descarregar a app|onde (baixo|tiro) a app)/],
   ['vidas', /\bvidas?\b/],
-  ['sem_dinheiro', /\b(falid[oa]|(estou|tou|to) (lis[oa]|tes[oa]|a zero|duro|dura|apertad[oa]|sem (dinheiro|massa|guita|nada))|sem massa|sem guita|nao tenho nada|nao tenho (dinheiro|condic\w*|esse valor|o valor|como pagar|massa)|sem condic\w*|sem dinheiro|mal de bolso|bolso (vazio|furado|seco)|(estou|tou|to) sem (cash|kumbu|bolso|taco|guito|mola|bufunfa|kwacha)|sem taco|sem guito|nao tenho (taco|guito|mola|cash|kumbu)|nao (posso|consigo) pagar( agora)?|(nao|sem) (tenho )?possibilidades?( financeiras?)?|dificuldades? financeir\w*|situacao financeira)\b/],
+  ['sem_dinheiro', /\b(falid[oa]|(estou|tou|to) (lis[oa]|tes[oa]|a zero|duro|dura|apertad[oa]|sem (dinheiro|massa|guita|nada))|sem massa|sem guita|nao tenho nada|nao tenho (dinheiro|condic\w*|esse valor|o valor|como pagar|massa)|sem condic\w*|sem dinheiro|mal de bolso|bolso (vazio|furado|seco)|(estou|tou|to) sem (cash|kumbu|bolso|taco|guito|mola|bufunfa|kwacha)|sem taco|sem guito|nao tenho (taco|guito|mola|cash|kumbu)|nao (posso|consigo) pagar( agora)?|(nao|sem) (tenho )?possibilidades?( financeiras?)?|dificuldades? financeir\w*|situacao financeira|nao (estou|to|tou) (bem |preparad[oa] |pront[oa] )?financeiramente|financeiramente (mal|fraco|fraca|apertad[oa]|nao)|dinheiro (nao )?(esta )?disponivel|sem (o )?valor|nao tenho (o )?suficiente)\b/],
   // "Mes que vem", "o meu pai" so contam como falta de dinheiro quando a mensagem
   // fala de pagar (24/11: "os exames sao no proximo mes" levou ao Premio).
   ['sem_dinheiro', /^(?=[\s\S]*\b(pag\w*|dinheiro|valor|mensalidade|activ\w*|ativ\w*|pacote)\b)[\s\S]*\b((mes|semana) que vem|proximo mes|fim do mes|meu pai|minha mae|meus pais)\b/],
@@ -105,9 +109,13 @@ const RULES: Array<[Intent, RegExp]> = [
   // ("garantir um 15 valores" nao e perguntar se vai passar)
   ['vai_passar', /\b(vou passar|vou conseguir (passar|entrar|admitir)|vai dar para (eu )?(passar|entrar)|garantem|garante que|garantia de (entrar|admiss|passar))/],
   ['muito_basico', /\b(muito basico|ja sei (tudo|isso)|facil demais)\b/],
-  ['quer_pagar', /\b(como (e (feito|que se faz) o pagamento|se paga|pago|faco o pagamento)|como (faco para |posso |devo )?(pagar|activar|ativar)|quero (activar|ativar)|vou pagar|onde pago|numero (do|de|para) (m-?pesa|e-?mola)|pagar agora)\b/],
-  // "Quero o pacote D", "vou ficar com o B", "fico com o A"
-  ['escolhe_pacote', /\bpacote\s*[abcd]\b|^(o|quero( o)?|fico com( o)?|vou ficar com( o)?|escolho( o)?|escolhi( o)?|prefiro( o)?|vou com( o)?|vou no|fico no|vou querer( o)?|pode ser( o)?)\s*[abcd]\W*$|\b(vou ficar|fico|quero|escolho|vou querer|pode ser) (com )?(o )?(de )?(270|390|430|570)\b/],
+  // ("Nao vou pagar nada" e uma recusa, nao "quer pagar": auditoria 08/12.)
+  ['quer_pagar', /\b(como (e (feito|que se faz) o pagamento|se paga|pago|faco o pagamento)|como (faco para |posso |devo )?(pagar|activar|ativar)|quero (activar|ativar)|(?<!nao )vou pagar(?! nada)|onde pago|numero (do|de|para) (m-?pesa|e-?mola)|pagar agora)\b/],
+  // "Quero o pacote D", "vou ficar com o B", "fico com o A", "Acho que vou ficar com b", "vou ficar com 380"
+  ['escolhe_pacote', /\bpacote\s*[abcd]\b|^(acho que |penso que )?(o|quero( o)?|fico com( o)?|vou ficar com( o)?|escolho( o)?|escolhi( o)?|prefiro( o)?|vou com( o)?|vou no|fico no|vou querer( o)?|pode ser( o)?)\s*(pacote )?[abcd]\W*$|\b(vou ficar|fico|quero|escolho|vou querer|pode ser) (com )?(o )?(de )?(2[5-9]\d|3[7-9]\d|4[0-4]\d|5[5-9]\d)\b/],
+  // "Onde ficam?", "onde estao localizados?" (auditoria 08/12: recebia o texto do presencial
+  // ou ia para a equipa). Nao conta "onde esta o capitulo/link/numero".
+  ['onde_fica', /^(?!.*\b(capitulo|link|site|conta|pag\w*|numero|codigo|pdf|ficheiro|video|resumo|disciplina)\b).*(\bonde (ficam|fica|estao|esta|e que (ficam|fica|estao)|sao|funcionam|se localiza\w*)\b|\blocaliza(cao|dos|das|do|da)\b|\bendereco\b|\bsede\b|\bescritorio\b)/],
   ['super_nerd', /\b(super ?nerd|premium|plano pago|pacote|pacotes|mensalidade)\b/],
   // ("garantir um 15 valores" e uma nota, nao o preco: so "os valores"/"o valor")
   ['pergunta_preco', /\b(quanto (custa|custam|e|fica|ficam|sai|pago|cobra|cobras|cobram|devo pagar|tenho (de|que) pagar|vou pagar|e preciso|e o valor|e que custa)|quantos meticais|quanto meticais|preco|precos|(os|quais (sao )?os|saber os|ver os) valores|o valor (e|do|da|de|a pagar|para)|qual (e )?o valor|a mensalidade|e quanto|custa quanto|fica quanto|sai quanto|e caro\?)\b/],
@@ -123,10 +131,28 @@ const YES = /^(vou sim|irei sim|irei|darei|vou dar|vou me (esforcar|dedicar)|cla
 export const NOT_YES = /\b(nao|nem|falid\w*|lis[oa]|tes[oa]|dinheiro|massa|condic\w*|ocupad\w*|doente|cansad\w*|dificil|depois|mais tarde|zero|duro|apertad\w*|sem tempo|sem (dinheiro|massa|condic\w*)|fora|viajar|a trabalhar|no trabalho|na escola|nas aulas|em aula\w*|na aula|a estudar|na rua|a conduzir|a pensar|a ver|a decidir|a analisar|indecis\w*|ligar|liga|ligue|chamada|hospital|internad\w*|luto|faleceu|morreu|funeral|acidente|desist\w*|cancelar|parar|desmotivad\w*|desanimad\w*|(na|em|com|tenho|ainda tenho) (duvida|duvidas)|se (tiver|der|calhar|puder)|foto\w*|respond\w*|(estou|tou|to) mal|mal de bolso|bolso|stress\w*)\b/;
 const NO = /^(nao|n|ainda nao|agora nao|talvez|depende|vou tentar|vou pensar|vou ver|vou analisar|irei (tentar|pensar|ver|analisar)|deixa(-me)? ver|deixa me ver|mais ou menos|nem por isso|acho que nao)\b/;
 
-function ruleIntent(text: string): Intent | null {
+// Confirmacao curta ("Ta bom", "Crt", "Oksy", "Esta bm", "Podes crer", "Nao tem problema",
+// "Haaa ta bem", "Ate amanha as 9"). Auditoria de 08/12 (745 conversas): estas respostas a
+// "Posso falar contigo amanha as 9h?" eram lidas como "agora nao" (e a Leiz voltava a propor
+// a hora), como "acha caro", ou passavam a equipa. Sem pergunta, sem "nao" de recusa.
+const OK_WORD = '(ok+|oka+y|okey|oky|oks[yi]|okj|ta|esta|tá|ta bom|ta bem|ta bm|esta bom|esta bem|esta bm|tb|tabom|tabem|bom|bem|certo|crt|cert|ta certo|esta certo|tudo bem|tudo certo|tudo ok|sem problemas?|nao tem problema|nao ha problema|tranquilo|tranquila|tranq|podes crer|pode crer|combinado|combinadissimo|beleza|blz|fixe|perfeito|entendido|percebido|percebi|anotado|de acordo|pode ser|podes|pode|sim|s|ss|claro|isso|exacto|exato|ya|yah|yes|ate (amanha|logo|ja|la|mais logo|segunda|terca|quarta|quinta|sexta|sabado|domingo)( as \\d{1,2}( ?h(oras)?)?)?|amanha esta bom|amanha (esta|ta) (bem|bom)|amanha( as \\d{1,2}( ?h(oras)?)?)? (esta|ta) (bom|bem|certo)|inshallah|insha allah|incha allah|se deus quiser)';
+const OK_RE = new RegExp(`^(${OK_WORD})(( e | |, ?)(${OK_WORD}))*( entao| mana| mano| sherone| senhora)?$`);
+export function isShortOk(text: string): boolean {
+  if (/\?/.test(text)) return false;
+  const t = norm(text).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+    // interjeicoes no inicio: "Haaa ta bem", "Ah ok", "Hum certo"
+    .replace(/^((h?a+h*|o+h+|hu+m+|hm+|e+h+|ahh*|ehh*|pronto|bom|entao)\s+)+(?=\S)/, '');
+  if (!t || t.split(' ').length > 8) return false;
+  return OK_RE.test(t);
+}
+
+export function ruleIntent(text: string): Intent | null {
   const t = norm(text).trim();
   // ".", "..", "👍" sozinhos: nao e uma resposta (o modelo lia "." como "sim").
   if (!/[a-z0-9]/.test(t)) return /[👍✅🙏👌]/u.test(text) ? 'sim' : 'vazio';
+  // Confirmacoes curtas antes das regras ("Ta bom" nao e "gostou"; "Nao tem problema" nao e "nao").
+  // ("Ate amanha", "Inshallah" so contam como aceitar uma hora, nao como "sim" a uma pergunta.)
+  if (isShortOk(text) && !/^(ate|inshallah|insha|incha|se deus)/.test(t.replace(/^[^a-z]+/, ''))) return 'sim';
   for (const [intent, re] of RULES) if (re.test(t)) return intent;
   // respostas curtas de sim/nao (muito comuns nas vacinas)
   const short = t.replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -320,12 +346,17 @@ function findSnCount(text: string, namedSubjects: number): number | null {
 // "Quero o pacote D", "o B", "fico com o pacote a"
 function findPkg(text: string): 'A' | 'B' | 'C' | 'D' | null {
   const t = norm(text).trim();
-  const m = t.match(/\bpacote\s*([abcd])\b/) || t.match(/^(?:o|quero(?: o)?|fico com(?: o)?|vou ficar com(?: o)?|escolho(?: o)?|escolhi(?: o)?|prefiro(?: o)?|vou com(?: o)?|vou no|fico no|vou querer(?: o)?|pode ser(?: o)?)\s*([abcd])(?:\s+(?:mana|mano|por favor|pf|chefe|sff))?\W*$/)
+  const m = t.match(/\bpacote\s*([abcd])\b/) || t.match(/^(?:acho que |penso que )?(?:o|quero(?: o)?|fico com(?: o)?|vou ficar com(?: o)?|escolho(?: o)?|escolhi(?: o)?|prefiro(?: o)?|vou com(?: o)?|vou no|fico no|vou querer(?: o)?|pode ser(?: o)?)\s*(?:pacote )?([abcd])(?:\s+(?:mana|mano|por favor|pf|chefe|sff))?\W*$/)
     || t.match(/^([bcd])\W*$/);
   if (m) return m[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
-  // Pelo valor ("vou ficar com o de 390"): so os valores da tabela actual do guia.
-  const v = t.match(/\b(vou ficar|fico|quero|escolho|vou querer|pode ser) (com )?(o )?(de )?(270|390|430|570)\b/);
-  if (v) return ({ '270': 'A', '390': 'B', '430': 'C', '570': 'D' } as const)[v[5] as '270' | '390' | '430' | '570'];
+  // Pelo valor ("vou ficar com o de 390", "vou ficar com 380"): o pacote mais proximo
+  // da tabela do guia, ate 20 MZN de diferenca (auditoria 08/12: "380" ficava sem resposta).
+  const v = t.match(/\b(vou ficar|fico|quero|escolho|vou querer|pode ser) (com )?(o )?(de )?(\d{3})\b/);
+  if (v) {
+    const n = Number(v[5]);
+    const hit = ([[270, 'A'], [390, 'B'], [430, 'C'], [570, 'D']] as const).find(([p]) => Math.abs(p - n) <= 20);
+    if (hit) return hit[1];
+  }
   return null;
 }
 

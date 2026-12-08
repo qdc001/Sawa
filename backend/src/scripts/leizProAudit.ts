@@ -296,6 +296,89 @@ async function main() {
     }
   }
 
+  // Auditoria de 08/12 (745 conversas, 30 dias): respostas curtas lidas pela pergunta
+  // anterior (P1) e perguntas respondidas antes de avancar (P6). Frases reais.
+  {
+    console.log('\n== Auditoria 08/12: respostas curtas e perguntas');
+    const AT2 = new Date(Date.now() + 14 * 3600_000).toISOString();
+    const PDF2: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'packagesPdf', lastQuestion: 'packagesPdf', regua: { startAt: AT2, sent: 0 }, offered: [{ iso: AT2, label: 'amanhã às 9h' }] };
+    const HES: LeizProState = { ...PDF2, lastKey: 'hesitant', lastQuestion: 'hesitant' };
+    const REG: LeizProState = { ...PDF2, lastKey: 'reguaContact1', lastQuestion: 'reguaContact1', regua: { startAt: new Date(Date.now() - 3600_000).toISOString(), sent: 1 } };
+    const COM: LeizProState = { ...B, step: 'ask_commitment', lastKey: 'vaccineCommitment', lastQuestion: 'vaccineCommitment' };
+    const ONL: LeizProState = { ...B, step: 'ask_online', lastKey: 'vaccineOnline', lastQuestion: 'vaccineOnline' };
+    const run = async (st: LeizProState, t: string) => (await runTurn(st, t)).d;
+    // "Posso falar contigo amanha as 9h?" -> confirmacao curta = aceitou (nao responder).
+    for (const t of ['Tá bom', 'Crt', 'Certo.', 'Oksy', 'Está bm', 'Tudo bem... sem problemas', 'Ta certo', 'Podes crer', 'Haaa ta bem', 'Sim amanhã está bom']) {
+      const d = await run(PDF2, t);
+      ok(d.action === 'wait' && !!d.next.regua, `pacotes + "${t}" -> aceitou a hora (sem resposta)`, `${d.action} ${d.reason}`);
+    }
+    for (const t of ['Tá bom', 'Oksy', 'Está bm']) {
+      const d = await run(HES, t);
+      ok(d.action === 'wait', `hesitou + "${t}" -> aceitou falar depois`, `${d.action} ${d.reason}`);
+    }
+    // Ainda a ver / ja vi / paga depois.
+    for (const t of ['Ainda a ver', 'Ainda não sei', 'Vou analisar']) {
+      const d = await run(PDF2, t);
+      ok(d.next.lastKey === 'takeYourTime' && d.parts.join(' ').includes('amanhã às 9h'), `pacotes + "${t}" -> ve com calma, falamos amanha as 9h`, `${d.action} ${d.reason}`);
+    }
+    for (const t of ['Ainda a ver', 'Ainda não sei']) {
+      const d = await run(REG, t);
+      ok(d.next.lastKey === 'stillDeciding', `regua + "${t}" -> ainda a decidir (nao "agora nao")`, `${d.action} ${d.reason}`);
+    }
+    for (const [st, t] of [[PDF2, 'Já vi'], [PDF2, 'Farei o pagamento esta semana'], [PDF2, '3 aulas e depois pago'], [REG, 'Farei o pagamento esta semana']] as const) {
+      const d = await run(st, t);
+      ok(d.next.lastKey === 'askPackage', `"${t}" -> com qual dos pacotes`, `${d.action} ${d.reason}`);
+    }
+    // Sem dinheiro com outras palavras.
+    for (const t of ['Não estou preparado financeiramente', 'Estou falido', 'O dinheiro não está disponível']) {
+      const d = await run(PDF2, t);
+      ok(d.next.step === 'ambassador', `"${t}" -> Premio Embaixador`, `${d.action} ${d.reason}`);
+    }
+    ok((await run(PDF2, 'Não vou pagar nada')).next.step !== 'sn_choice', '"Nao vou pagar nada" nao e "quer pagar"');
+    // Escolha do pacote.
+    for (const [t, pk] of [['A', 'Pacote A'], ['Acho que vou ficar com b', 'Pacote B'], ['Vou ficar com 380', 'Pacote B']] as const) {
+      const d = await run(PDF2, t);
+      ok(d.next.step === 'paying' && String(d.next.pkg).startsWith(pk), `"${t}" -> ${pk}`, `${d.next.step} ${d.next.pkg}`);
+    }
+    // PDF que nao abre -> pacotes em texto.
+    {
+      const d = await run(PDF2, 'Não consigo abrir o ficheiro');
+      ok(d.next.lastKey === 'packagesText' && d.parts.join(' ').includes('270 MZN'), '"Nao consigo abrir o ficheiro" -> pacotes em texto', `${d.action} ${d.reason}`);
+    }
+    // Compromisso.
+    for (const t of ['Ta certo', 'Podes crer', 'Vou tentar dar o meu melhor', 'Espero!', 'Com tudo']) {
+      const d = await run(COM, t);
+      ok(d.action === 'send_pdf', `compromisso + "${t}" -> pacotes`, `${d.action} ${d.reason}`);
+    }
+    // Online.
+    for (const t of ['Tudo bem.', 'Não tem problema', 'Tranquilo', 'Haaa ta bem']) {
+      const d = await run(ONL, t);
+      ok(d.next.step === 'ask_commitment', `online + "${t}" -> compromisso`, `${d.action} ${d.reason}`);
+    }
+    // P6: perguntas respondidas.
+    {
+      const d = await run(ONL, 'Sim. Quanto custa?');
+      const txt = d.parts.join(' ');
+      ok(d.next.step === 'ask_commitment' && /270 MZN/.test(txt) && /vais mesmo dar o teu melhor/.test(txt), '"Sim. Quanto custa?" no online -> valor + compromisso', `${d.next.step} ${txt.slice(0, 120)}`);
+      const d2 = await run(ONL, 'Sim, é por chamada?');
+      ok(d2.next.step === 'ask_commitment' && /videochamada/.test(d2.parts.join(' ')), '"Sim, e por chamada?" -> responde e segue', `${d2.next.step} ${d2.reason}`);
+      const d3 = await run(ONL, 'Sim, mas como funciona?');
+      ok(d3.next.step === 'ask_commitment' && /funciona assim/.test(d3.parts.join(' ')), '"Sim, mas como funciona?" -> responde e segue', `${d3.next.step} ${d3.reason}`);
+    }
+    for (const [st, t, key] of [[PDF2, 'Onde ficam?', 'whereOnline'], [ONL, 'Onde ficam localizados?', 'whereOnline'], [PDF2, 'Paga-se em prestações?', 'installments'], [PDF2, 'Quanto é?', 'priceList'], [PDF2, 'Tenho uma dúvida: é por chamada?', 'schedule']] as const) {
+      const d = await run(st, t);
+      ok(d.action === 'send_text' && d.next.lastKey === key, `"${t}" -> ${key}`, `${d.action} ${d.next.lastKey} ${d.reason}`);
+    }
+    {
+      const d = await run(PDF2, 'Quanto é?');
+      ok(/270 MZN/.test(d.parts.join(' ')) && /570 MZN/.test(d.parts.join(' ')), '"Quanto e?" depois dos pacotes -> tabela com os valores');
+      const o = await run(ONL, 'Onde ficam localizados?');
+      ok(!/presencial/i.test(o.parts.join(' ')), '"Onde ficam?" nao recebe o texto do presencial');
+      const w = await run({ ...B, step: 'pdf_sent', lastKey: 'askPackage', lastQuestion: 'askPackage' }, 'Vou passar?');
+      ok(!/honesto/.test(w.parts.join(' ')), 'Sherone no feminino ("sincera", nao "honesto")');
+    }
+  }
+
   console.log(`\n==== ${total} verificacoes · ${fails} falhas`);
   if (fails) process.exitCode = 1;
 }

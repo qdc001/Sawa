@@ -23,7 +23,7 @@ import {
   T, PDF_MARK, SPLIT_MARK, SUPER_NERD_PRICES, EXTRA_SUBJECT_PRICE, PACKAGES, AVAILABLE_SUBJECTS, IN_PRODUCTION_SUBJECTS, type TemplateKey,
 } from './guide';
 import { loadTexts, type Texts } from './texts';
-import { subjectListOnly, findSubjects, NOT_YES } from './understand';
+import { subjectListOnly, findSubjects, NOT_YES, isShortOk, ruleIntent } from './understand';
 import { understand, norm, LEIZPRO_MODEL, presentIn, validName, titleCase, findUniversity as findUniversityIn, type Understanding, type Intent, type Slot as AskSlot } from './understand';
 import { askVertex, vertexEnabled, vertexModel } from './vertex';
 import { examSubjects, examOptions, findCourseIn } from './courses';
@@ -96,6 +96,7 @@ const OBJECTION_KEYS: TemplateKey[] = [
   'isFree', 'whyAsk', 'expensive', 'paymentSafe', 'friendReferral', 'coversExam', 'willIPass', 'noUniversity',
   'weakPhone', 'shareAccount', 'payOtherPerson', 'lives', 'accessProblem', 'emailCode', 'forgotPassword',
   'changeSubjects', 'linkProblem', 'presencial', 'howOnline', 'schedule', 'tooBasic', 'nonText',
+  'whereOnline', 'installments', 'priceShort',
 ];
 
 // ---- Activacao --------------------------------------------------------------
@@ -172,7 +173,9 @@ function vars(st: LeizProState): Record<string, string> {
 }
 
 // Frases de compromisso ("darei o meu melhor", "pretendo dar o melhor", "farei de tudo").
-const COMMIT_RE = /\b((darei|vou dar|quero dar|dou|irei dar|pretendo dar|tenciono dar) (o )?(meu )?melhor|(farei|vou fazer|irei fazer) de tudo|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*|claro que vou|vou sim|irei sim|darei (o )?(meu )?maximo|vou me (esforcar|dedicar|empenhar))\b/;
+// 08/12: "Vou tentar dar o meu melhor", "Com tudo", "Espero!", "Espero que sim" tambem
+// (o PDF nao saia e a conversa ia para a equipa).
+const COMMIT_RE = /\b((darei|vou dar|quero dar|dou|irei dar|pretendo dar|tenciono dar|vou tentar dar|vou tentar fazer|vou procurar dar) (o )?(meu )?(melhor|maximo)|(farei|vou fazer|irei fazer) de tudo|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*|claro que vou|vou sim|irei sim|darei (o )?(meu )?maximo|vou me (esforcar|dedicar|empenhar)|com tudo|com toda a (forca|garra)|espero que sim|vou (esforcar-me|dedicar-me|empenhar-me))\b|^espero\W*$/;
 
 // Dia em que o estudante disse que paga, para a resposta: "hoje", "amanhã",
 // "na terça-feira", "no sábado", "no dia 15", "no fim do mês"; sem dia, "quando conseguires".
@@ -558,6 +561,8 @@ function objection(u: Understanding, st: LeizProState, text = ''): Decision | nu
     muito_basico: ['tooBasic', 'acha o capitulo 1 basico'],
     sem_texto: ['nonText', 'mandou audio/imagem em vez de escrever'],
     gratis: ['isFree', 'pergunta se e gratis / se tem taxas'],
+    onde_fica: ['whereOnline', 'pergunta onde fica a Zona Nerd: e 100% online'],
+    prestacoes: ['installments', 'pergunta se pode pagar em prestacoes'],
   };
   if (u.intent === 'sem_dinheiro') return noMoney(st, text);
   // Depois de perguntar porque prefere o presencial: o motivo (o modelo le-o
@@ -614,7 +619,7 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
   }
   // O modelo le "Hahahaha", "Responde!!!", "Se tiver tempo" como sim. Nas vacinas
   // um sim faz avancar, por isso so vale sem sinais contrarios.
-  if (['ask_online', 'ask_commitment'].includes(stIn.step) && u.intent === 'sim' && !u0.bySupervisor
+  if (['ask_online', 'ask_commitment'].includes(stIn.step) && u.intent === 'sim' && !u0.bySupervisor && !isShortOk(rawText)
       && (NOT_YES.test(text) || /^(k|h|a|e|ha|he|hi|ka|rs|lol|kk)+$/.test(text.replace(/[^a-z]/g, '')))) {
     u = { ...u, intent: /\b(nao|duvida|duvidas|se (tiver|der|calhar|puder)|indecis\w*|talvez)\b/.test(text) ? 'nao' : 'outro' };
   }
@@ -633,7 +638,9 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     'e', 'aguardo', 'pronto', 'pronta', 'vou', 'ver', 'abrir', 'tentar', 'sem', 'problema', 'problemas', 'ficarei', 'fico', 'ligada', 'ligado', 'atenta', 'atento', 'aguardando', 'recebido', 'recebida', 'recebi', 'notado', 'anotado', 'stress', 'stresse']);
   const words = text.replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean);
   const isThanks = (words.length > 0 && words.length <= 9 && words.every((w) => THANKS.has(w)))
-    || (words.length === 0 && /[👍🙏✅]/u.test(rawText));
+    || (words.length === 0 && /[👍🙏✅]/u.test(rawText))
+    // "Ta bom", "Crt", "Oksy", "Esta bm", "Podes crer" (auditoria 08/12)
+    || isShortOk(rawText);
 
   // Conversa social ("Estou bem obrigada, e voce?", "Tudo bem e contigo?") a
   // meio do guia: nao e um "sim" nem uma resposta a pergunta. Uma pessoa
@@ -659,6 +666,36 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     const d = say('greetBack', st, st.step, 'so cumprimentou: pergunta em que pode ajudar');
     d.next = { ...d.next, lastKey: st.lastKey, lastQuestion: st.lastQuestion };
     return d;
+  }
+  // "Sim + pergunta" na vacina do online ou do compromisso ("Sim. Quanto custa?",
+  // "Sim, mas como funciona?", "Sim, e por chamada?"): responde a pergunta com o texto
+  // do guia e avanca no mesmo envio (auditoria 08/12: a pergunta ficava sem resposta ou
+  // a Leiz repetia a pergunta do online). Pergunta sem texto no guia: segue o fluxo normal.
+  if (['ask_online', 'ask_commitment'].includes(stIn.step) && /\?/.test(rawText)) {
+    const m = rawText.trim().match(/^([^.,!?;]+?)\s*(?:[.,!;]+\s*|\s+(?=mas\b|so que\b|e\b))(.*\?[\s\S]*)$/i);
+    if (m) {
+      const yesPart = m[1].trim();
+      const q = m[2].replace(/^\s*(mas|so que|só que|e)\b[\s,]*/i, '').trim();
+      const yes = ruleIntent(yesPart) === 'sim' || COMMIT_RE.test(norm(yesPart));
+      const qi = q ? ruleIntent(q) : null;
+      if (yes && q && !['sim', 'nao', 'duvida', 'nao_percebi'].includes(qi || 'outro')) {
+        const qd = decide(stIn, { ...u0, intent: qi || 'outro', intentSource: 'rule' }, q);
+        if (qd.action === 'send_text' && qd.next.step === stIn.step) {
+          const nd = decide(stIn, { ...u0, intent: 'sim', intentSource: 'rule' }, yesPart);
+          if (nd.action === 'send_text' || nd.action === 'send_pdf') {
+            const resume = lastQuestionText(stIn);
+            const answer = qd.parts.filter((p) => p !== resume);
+            return { ...nd, parts: [...answer, ...nd.parts], reason: `${nd.reason} [respondeu tambem a pergunta: ${qd.reason}]` };
+          }
+        }
+      }
+    }
+  }
+  // "E por chamada?" e uma pergunta sobre como funciona, nao um pedido de chamada
+  // (auditoria 08/12: passava a equipa como "pede uma chamada").
+  if (st.step !== 'start' && /\?/.test(rawText) && !/\b(me (liga|ligue|ligar)|(pode|podes|podem) (me )?ligar|liga(-| )me|ligue(-| )me)\b/.test(text)
+      && /\b(e|sera|vai ser|funciona|sao|as aulas sao|e tudo|e feito|e so|tem) (por|com|atraves de|em) (video ?)?(chamada|chamadas|ligacao|ligacoes)\b|^(e )?(so )?por (video ?)?chamada\W*$/.test(text)) {
+    return withResume(say('schedule', st, st.step, 'pergunta se e por chamada: horario e como funciona'), st);
   }
   // Pede uma chamada: a Sherone nao liga, a equipa decide.
   if (st.step !== 'start' && /\b(me (liga|ligue|ligar)|(pode|podes|podem) (me )?ligar|liga(-| )me|ligue(-| )me|fazer uma chamada|uma ligacao|por chamada)\b/.test(text)) {
@@ -715,6 +752,10 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     return superNerd(s2, 'escolheu disciplinas/duracao');
   }
 
+  // Depois dos pacotes, "A" sozinho tambem e uma escolha (auditoria 08/12: ia para a equipa).
+  if (!u.pkg && ['pdf_sent', 'followup'].includes(st.step) && /^(o |a )?(pacote )?a\W*$/.test(text)) {
+    u = { ...u, pkg: 'A', intent: 'escolhe_pacote' };
+  }
   // Escolheu um pacote ("quero o pacote D"): canais de pagamento.
   if (u.pkg && (u.intent === 'escolhe_pacote' || ['pdf_sent', 'followup', 'sn_activate', 'paying'].includes(st.step))) {
     const [c, m] = PACKAGES[u.pkg];
@@ -864,6 +905,16 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     }
   }
 
+  // "Nao consigo abrir o ficheiro", "o PDF nao abre", "letras finas, nao consigo ler":
+  // os pacotes em texto (auditoria 08/12: recebia "a que horas te da jeito?" ou os passos do site).
+  if (['pdf_sent', 'followup'].includes(st.step) && !/\b(site|link|pagina|conta|capitulo)\b/.test(text)
+      && (/\b(ficheiro|documento|pdf|arquivo|anexo|pacotes)\b.{0,30}\b(nao|n)\b.{0,15}\b(abre|abriu|abrir|carrega|aparece|consigo|consegui|da|le|ler)\b/.test(text)
+        || /\b(nao|n) (consigo|consegui|da para|deu para|esta a)\b.{0,20}\b(abrir|ler|ver|descarregar|baixar)\b.{0,20}\b(ficheiro|documento|pdf|arquivo|anexo|pacotes)\b/.test(text)
+        || /\bletras? (muito )?(finas?|pequenas?|miudas?)\b/.test(text))) {
+    const d = say('packagesText', st, 'pdf_sent', 'nao consegue abrir/ler o PDF: pacotes em texto');
+    d.parts[0] = d.parts[0].replace(/^Óptimo! 😊 /, 'Sem problema! 😊 ');
+    return d;
+  }
   const obj = connAnswer ? null : objection(u, st, text);
   if (obj) return obj;
 
@@ -887,6 +938,15 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
   if (u.intent === 'pergunta_preco' || u.intent === 'super_nerd') {
     if (st.step === 'diagnosis' && st.lastKey !== 'priceFirst' && u.intent === 'pergunta_preco') {
       return say('priceFirst', st, 'diagnosis', 'pergunta o preco antes do diagnostico (Passo 1.2)');
+    }
+    // Auditoria 08/12: "Quanto e?" recebia "quantas disciplinas e por quanto tempo?" sem
+    // nenhum valor, e na vacina do online saltava para o modo Super Nerd. Antes dos pacotes:
+    // o valor numa frase e a pergunta do passo; depois dos pacotes: a tabela.
+    if (u.intent === 'pergunta_preco' && ['connection', 'ask_online', 'ask_commitment'].includes(st.step)) {
+      return withResume(say('priceShort', st, st.step, 'pergunta o preco antes dos pacotes: valor numa frase'), st);
+    }
+    if (u.intent === 'pergunta_preco' && ['pdf_sent', 'followup'].includes(st.step) && !st.snCount) {
+      return say('priceList', st, 'pdf_sent', 'pergunta o preco depois dos pacotes: tabela e com qual vai ficar');
     }
     return superNerd(st, 'pergunta pelo preco / modo Super Nerd');
   }
@@ -955,13 +1015,19 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
       return repeatOrHandoff(st, `resposta vaga ao compromisso (intencao ${u.intent})`);
 
     case 'pdf_sent': {
+      // Auditoria 08/12: respostas depois dos pacotes que iam para a equipa ou para o
+      // "agora nao" ("Ainda a ver", "Ja vi", "Farei o pagamento esta semana").
+      const stillLooking = /^(ainda (estou |to |tou )?(a )?(ver|analisar|pensar|decidir|avaliar)|ainda nao sei|ainda nao (vi|li|abri|olhei)|ainda (nao )?(decidi|escolhi)|(estou|to|tou) (a|ainda a) (ver|analisar|pensar|decidir|avaliar)|deixa(-me| me)? (ver|avaliar|analisar|pensar)( melhor| com calma)?|vou (ver|avaliar|analisar|pensar)( melhor| com calma)?)\W*$/.test(text);
+      const sawIt = /^(sim,? )?(ja (vi|li|olhei|abri|vi sim|vi tudo|vi os pacotes))\W*$/.test(text);
+      const payLaterWord = !u.pkg && !/\?/.test(rawText) && !/\b(nao vou pagar|nao quero)\b/.test(text)
+        && /\b((farei|vou fazer|faco|irei fazer) o pagamento|(depois|logo|amanha|semana|mes) (eu )?pago|pago (depois|amanha|esta semana|na semana|no fim|logo|no dia|dia|na sexta|no sabado)|depois (eu )?pago|(vou|irei) pagar (depois|amanha|esta semana|na semana|no fim|logo|no dia|dia))\b/.test(text);
       // "Falamos amanha?" depois de hesitar / "agora nao"
       if (st.lastKey === 'hesitant' || st.lastKey === 'notNow') {
-        if (u.intent === 'sim' || isThanks) return wait(st, 'aceitou falar depois: nao e preciso responder', { step: 'followup' });
+        if (u.intent === 'sim' || isThanks || stillLooking) return wait(st, 'aceitou falar depois: nao e preciso responder', { step: 'followup' });
       }
       // "Posso falar contigo amanha as 18h para me dizeres com qual pacote vais ficar?"
       // Tambem depois de a repetir ("nao percebi") ou de "vou falar com a mana".
-      if (st.regua && (st.lastKey === 'packagesPdf' || st.lastKey === 'consultFamily' || st.lastKey === 'otherTime'
+      if (st.regua && (st.lastKey === 'packagesPdf' || st.lastKey === 'packagesText' || st.lastKey === 'takeYourTime' || st.lastKey === 'consultFamily' || st.lastKey === 'otherTime'
         || (['clarifyPrefix', 'repeatPrefix'].includes(st.lastKey || '') && st.lastQuestion === 'packagesPdf'))) {
         let tc = parseTimeChoice(rawText, st.offered);
         // "Mesmo agora, pode ser!" quer decidir ja, nao marcar "hoje as 9h" (07/12, de manha).
@@ -994,14 +1060,24 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
           && !/\b(decid\w*|escolh\w*|fico|ficar|quero|pacote|pag\w*|quanto|valor|questao|pergunta|duvida\w*)\b/.test(text);
         if ((u.intent === 'sim' || isThanks || tc.kind === 'slot') && shortConfirm) return wait(st, 'aceitou o dia combinado: a regua de follow-up conta a partir dai');
         if (u.intent === 'sim' && /\b(decid\w*|ja sei)\b/.test(text)) return say('askPackage', st, 'pdf_sent', 'diz que ja decidiu: com qual dos pacotes vai ficar');
+        // "Ainda a ver", "deixa avaliar": continua a ver os pacotes; confirma o dia ja proposto.
+        if (stillLooking && st.offered?.length && st.lastKey !== 'takeYourTime') {
+          const d = say('takeYourTime', st, 'pdf_sent', 'ainda a ver os pacotes: confirma o contacto ja proposto');
+          d.next = { ...d.next, lastQuestion: 'packagesPdf' };
+          return d;
+        }
+        if (stillLooking) return wait(st, 'ainda a ver os pacotes: mantem o dia combinado (a regua conta a partir dai)');
       }
+      if (sawIt) return say('askPackage', st, 'pdf_sent', 'ja viu os pacotes: com qual vai ficar');
+      // "Farei o pagamento esta semana", "3 aulas e depois pago": quer pagar, falta o pacote.
+      if (payLaterWord && u.intent !== 'sem_dinheiro') return say('askPackage', st, 'pdf_sent', 'diz que paga mais tarde: primeiro, com qual dos pacotes vai ficar');
       // A meio da regua (ou depois da despedida): "sim, ja decidi" -> qual pacote?
       if (st.lastKey && ['reguaContact1', 'reguaContact2', 'reguaFarewell', 'askPackage'].includes(st.lastKey)) {
         const reguaYes = u.intent === 'sim' || (/^(ja|ja sim|sim ja|sim|continua|continuar|quero continuar|vamos|bora)\W*$/.test(text) || /^(sim,? )?(ja )?decid\w*/.test(text));
         if (reguaYes && !NOT_YES.test(text.replace(/^ja\b/, '')) && st.lastKey !== 'askPackage') return say('askPackage', st, 'pdf_sent', 'respondeu a regua: com qual dos pacotes vai ficar');
         if (u.intent === 'sem_dinheiro') return noMoney(st, text);
         // "Ainda nao (decidi)", "ainda pensando": ainda a decidir, nao e "agora nao".
-        if (/^(ainda (nao|n)( decidi| escolhi)?|nao decidi|ainda (estou a |to a |tou a )?pens\w*|ainda a pensar|ainda estou a decidir)\W*$/.test(text)) {
+        if (stillLooking || /^(ainda (nao|n)( decidi| escolhi)?|nao decidi|ainda (estou a |to a |tou a )?pens\w*|ainda a pensar|ainda estou a decidir)\W*$/.test(text)) {
           return say('stillDeciding', st, 'pdf_sent', 'ainda a decidir o pacote: pergunta se ficou alguma duvida');
         }
         if (u.intent === 'nao') return say('reguaNotNow', st, 'followup', '"agora nao" na regua: agradecer e perguntar quando voltar a falar (Fluxo 6)');
@@ -1232,7 +1308,7 @@ export type SecondOpinion = {
 
 // Perguntas que a propria regra ja responde ("quanto custa?", "e seguro pagar?").
 const QUESTION_INTENTS: Intent[] = [
-  'pergunta_preco', 'duvida', 'como_funciona', 'pagamento_seguro', 'horario_apoio', 'cobre_exame', 'instalar_app',
+  'pergunta_preco', 'duvida', 'como_funciona', 'pagamento_seguro', 'horario_apoio', 'cobre_exame', 'instalar_app', 'onde_fica', 'prestacoes',
   'gratis', 'porque_pergunta', 'e_ia', 'partilhar_conta', 'telemovel_fraco', 'vidas', 'problema_acesso', 'problema_link',
   'problema_codigo', 'esqueci_senha', 'super_nerd', 'universidade_fora', 'pagar_outra_pessoa', 'nao_percebi',
   'criar_conta', 'trocar_disciplinas', 'quer_pagar', 'escolhe_pacote', 'prefere_presencial', 'nao_abriu',
@@ -1264,6 +1340,10 @@ function ruleDoubt(st: LeizProState, u: Understanding, d: Decision, rawText: str
   if (st.step === 'connection' && d.next.step === 'ask_online' && d.action === 'send_text' && !rawText.includes('?')) return null;
   // "Vou falar com a minha mana": a regra reconhece a pessoa; sem Gemini.
   if (d.next.lastKey === 'consultFamily' && !rawText.includes('?')) return null;
+  // "Sim + pergunta" ja respondido pelas regras com os textos do guia (auditoria 08/12).
+  if (d.reason.includes('[respondeu tambem a pergunta:')) return null;
+  // "E por chamada?": a regra responde com o texto do horario.
+  if (d.next.lastKey === 'schedule' && /pergunta se e por chamada/.test(d.reason)) return null;
   const modelFields = u.modelFields || [];
   if (modelFields.length) return `dados lidos so pelo modelo local (${modelFields.join(', ')})`;
   const words = rawText.trim().split(/\s+/).length;
@@ -1488,7 +1568,12 @@ export async function secondOpinion(st: LeizProState, u: Understanding, d: Decis
     // texto do preco; "sim" ao compromisso -> passos da conta em vez dos pacotes).
     const ruleSure = d.action !== 'handoff' && !ruleDoubt(st, u, d, rawText);
     const asks = /\?|\b(como|quando|quanto|quantos|quantas|qual|quais|onde|porque|porqu[eê]|posso|podemos|pode|tem|h[aá]|e se|gostaria de saber|quero saber)\b/i.test(rawText);
-    const keepRule = ruleSure && !asks;
+    // Auditoria 08/12: perguntas que a regra ja responde com o texto do guia ("Onde ficam?",
+    // "prestacoes?", "quanto e?", "e por chamada?", "Sim + pergunta") ficam com a regra.
+    const answeredByGuide = d.action !== 'handoff' && (d.reason.includes('[respondeu tambem a pergunta:')
+      || ['whereOnline', 'installments', 'priceShort', 'priceList'].includes(String(d.next.lastKey))
+      || /pergunta se e por chamada/.test(d.reason));
+    const keepRule = (ruleSure && !asks) || answeredByGuide;
     if (keepRule && String(raw).trim() !== '0') {
       so.choice = 1;
       return { d: { ...d, reason: `${d.reason} [Gemini leu; regra segura e sem pergunta: fica a regra]` }, so };
