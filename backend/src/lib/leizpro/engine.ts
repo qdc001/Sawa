@@ -175,7 +175,7 @@ function vars(st: LeizProState): Record<string, string> {
 // Frases de compromisso ("darei o meu melhor", "pretendo dar o melhor", "farei de tudo").
 // 08/12: "Vou tentar dar o meu melhor", "Com tudo", "Espero!", "Espero que sim" tambem
 // (o PDF nao saia e a conversa ia para a equipa).
-const COMMIT_RE = /\b((darei|vou dar|quero dar|dou|irei dar|pretendo dar|tenciono dar|vou tentar dar|vou tentar fazer|vou procurar dar) (o )?(meu )?(melhor|maximo)|(farei|vou fazer|irei fazer) de tudo|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*|claro que vou|vou sim|irei sim|darei (o )?(meu )?maximo|vou me (esforcar|dedicar|empenhar)|com tudo|com toda a (forca|garra)|espero que sim|vou (esforcar-me|dedicar-me|empenhar-me))\b|^espero\W*$/;
+const COMMIT_RE = /\b((darei|vou dar|quero dar|dou|irei dar|pretendo dar|tenciono dar|vou tentar dar|vou tentar fazer|vou procurar dar) (o )?(meu )?(melhor|maximo)|(farei|vou fazer|irei fazer) de tudo|(muito|bem|totalmente|completamente) comprometid\w*|me comprometo|estou dispost\w*|claro que vou|vou sim|irei sim|darei (o )?(meu )?maximo|vou me (esforcar|dedicar|empenhar)|com tudo|com toda a (forca|garra)|espero que sim|(podes|pode|podem) (confiar|contar comigo)|pode(s)? ter certeza|vou (esforcar-me|dedicar-me|empenhar-me))\b|^espero\W*$/;
 
 // Dia em que o estudante disse que paga, para a resposta: "hoje", "amanhã",
 // "na terça-feira", "no sábado", "no dia 15", "no fim do mês"; sem dia, "quando conseguires".
@@ -230,7 +230,7 @@ function lastQuestionText(st: LeizProState): string | null {
   // 08/12 (Edimilson): depois de um follow-up / contacto da regua, a pergunta da etapa
   // era a mensagem inteira, colada no fim da resposta ("...nao renova sozinho. Ola,
   // Edimilson! 😊 Ja viste os pacotes?"). Destes, fica so a pergunta, sem cumprimento.
-  if (last && /^(fu|regua)/.test(st.lastQuestion)) return followupQuestion(last);
+  if (last && /^(fu|regua|reactivation)/.test(st.lastQuestion)) return followupQuestion(last);
   return last;
 }
 
@@ -359,7 +359,13 @@ function choosePackage(st: LeizProState, count: number, months: 1 | 2, reason: s
   const d = say('paymentChannels', s2, 'paying', `${reason}: ${label}, ${valor} MZN (Passo 3.2)`);
   // Antes dos canais, o pacote e o valor confirmados (auditoria 01/12: os canais
   // saiam sem valor e o estudante pagava 380 em vez de 390).
-  const avail = exam.filter(isAvailable).slice(0, count);
+  // Pacote com menos disciplinas do que as do exame: primeiro a disciplina que o
+  // estudante disse ser a mais dificil; sem ela, nao adivinha (auditoria 09/12:
+  // "Pacote A" passou a Portugues quando a estudante queria Historia).
+  const availAll = exam.filter(isAvailable);
+  const hard = st.hardSubject && availAll.includes(st.hardSubject) ? st.hardSubject : null;
+  const ordered = hard ? [hard, ...availAll.filter((s) => s !== hard)] : availAll;
+  const avail = count < availAll.length && !hard ? [] : ordered.slice(0, count);
   const prod = exam.filter((s) => !isAvailable(s));
   const dur = months === 1 ? '1 mês' : '2 meses';
   const what = avail.length === count ? joinE(avail) : `${count} disciplina${count > 1 ? 's' : ''}`;

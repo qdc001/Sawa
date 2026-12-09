@@ -77,7 +77,7 @@ const RULES: Array<[Intent, RegExp]> = [
   ['conta_criada', /\b(ja (criei|fiz|tenho) (a )?(minha )?conta|conta (ja )?(esta )?criada|ja me registei|ja me cadastrei|ja estou dentro|ja entrei)\b|^(pronto,? )?(ja )?criei\W*$|^(pronto,? )?ja (esta|ta)( feito| criada)?\W*$/],
   ['criar_conta', /\b(quero criar|como (crio|faco|criar) (a )?conta|ajuda(-me)? a criar|vamos criar|criar (a )?conta (agora|ja|hoje))\b/],
   ['gostou', /\b(gostei|adorei|muito bom|e bom|esta bom demais|interessante|top|excelente|percebi bem)\b/],
-  ['como_funciona', /\b(como (e|funciona) (estudar |o estudo |as aulas )?online|como (e que )?funciona( a zona nerd| isso| isto| a plataforma| as aulas)?\W*$|como (e que )?(vai|vao|ira) (funcionar|ser as aulas|ser o estudo)|como funcionam as aulas)/],
+  ['como_funciona', /\b(como (e|funciona) (estudar |o estudo |as aulas )?online|como (e que )?funciona( a zona nerd| isso| isto| a plataforma| as aulas)?\W*$|como (e que )?(vai|vao|ira) (funcionar|ser as aulas|ser o estudo)\b|como funcionam as aulas)/],
   // "Ja paguei mas nao abriu" (Passo 4.3): passa para a equipa verificar.
   ['nao_abriu', /\b(paguei|pagamento|comprovativo)\b.*\b(nao (abriu|activou|ativou|abre|recebi|chegou)|ainda nao|nada)\b/],
   ['ja_pagou', /\b(ja (paguei|transferi|fiz o pagamento|enviei o dinheiro|mandei o dinheiro)|comprovativo)\b|(?<!nao |nao ainda |ainda nao )\b(paguei|transferi|fiz a transferencia|fiz o pagamento)\b|^(pronto,? )?(ja,? )?mandei\b/],
@@ -97,7 +97,8 @@ const RULES: Array<[Intent, RegExp]> = [
   ['acha_caro', /\b(caro|caros|muito dinheiro|desconto|mais barato)\b/],
   // "Isto e burla?" NAO pode receber a resposta do "pagamento e seguro?" (comecava por "E sim").
   ['desconfianca', /\b(burla|burlador|burladores|burlar|esquema|golpe|golpista|fraude|mentira|enganar|roubo|ladr)/],
-  ['pagamento_seguro', /\b(seguro|confiavel|confiar|de confianca)\b/],
+  // "Podes confiar" (resposta ao compromisso) nao e perguntar se o pagamento e seguro (auditoria 09/12).
+  ['pagamento_seguro', /^(?!\s*(sim,? )?(podes|pode|podem) (confiar|contar)\b[^?]*$)[\s\S]*\b(seguro|confiavel|confiar|de confianca)\b/],
   ['sem_chamada', /\b(nao (posso|consigo|quero|da para) (falar|atender|receber chamada|chamada|ligar|em chamada)|prefiro (escrever|mensagem|mensagens|por aqui|texto)|sem saldo|sem privacidade|por mensagem|nao gosto de chamada)/],
   ['prefere_presencial', /\b(presencial|presenciais|nunca estudei online|como (e|funciona) (estudar |o estudo )?online)\b/],
   ['horario_apoio', /\b(horario|que horas (sao|e) as aulas|videochamada|assistencia|explicador)\b/],
@@ -154,7 +155,7 @@ export function ruleIntent(text: string): Intent | null {
   if (!/[a-z0-9]/.test(t)) return /[👍✅🙏👌]/u.test(text) ? 'sim' : 'vazio';
   // Confirmacoes curtas antes das regras ("Ta bom" nao e "gostou"; "Nao tem problema" nao e "nao").
   // ("Ate amanha", "Inshallah" so contam como aceitar uma hora, nao como "sim" a uma pergunta.)
-  if (isShortOk(text) && !/^(ate|inshallah|insha|incha|se deus)/.test(t.replace(/^[^a-z]+/, ''))) return 'sim';
+  if (isShortOk(text) && !/^(ate|inshallah|insha|incha|se deus)\b/.test(t.replace(/^[^a-z]+/, ''))) return 'sim';
   for (const [intent, re] of RULES) if (re.test(t)) return intent;
   // respostas curtas de sim/nao (muito comuns nas vacinas)
   const short = t.replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -220,7 +221,7 @@ export function findSubjects(text: string): { subjects: string[]; missing: strin
 // ---- Universidades (lista do guia) -----------------------------------------
 const UNIVERSITIES: Array<[string, RegExp]> = [
   ['FACED-UEM', /\bfaced\b/],
-  ['UEM', /\buem\b|\beduardo mondlane\b/],
+  ['UEM', /\buem\b|\beduardo mondlane\b|\beduardo m\w{3,7}ne\b/],
   ['UP', /\bup\b|\bpedagogica\b/],
   ['ISCISA', /\biscisa\b/],
   ['UniTiva', /\bunitiva\b/],
@@ -242,7 +243,7 @@ const UNIVERSITIES: Array<[string, RegExp]> = [
   ['UniSave', /\bunisave\b/],
   ['UniRovuma', /\bunirovuma\b|\brovuma\b/],
   ['UniPúnguè', /\bunipungue\b|\bpungue\b/],
-  ['UniLicungo', /\bunilicungo\b|\blicungo\b/],
+  ['UniLicungo', /\buni ?lin?c[ou]ngo\b|\blin?c[ou]ngo\b/],
   ['ACIPOL', /\bacipol\b/],
   ['ESHTI', /\beshti\b/],
   // Institutos de formacao de professores ("escolhi IFP", 26/11) e industriais.
@@ -400,7 +401,8 @@ export function validName(v: string | null | undefined): string | null {
   // pode ser curso, lugar ou disciplina; as seguintes, se forem, ficam de fora.
   const isBad = (x: string) => BAD_NAMES.has(x) || NOT_A_NAME.has(x);
   const bad = (w: string) => isBad(norm(w)) || norm(w).split(/[-']/).some(isBad);
-  if (bad(words[0])) return null;
+  // "Arquitetura, UEM" (auditoria 09/12): um curso nao e nome.
+  if (bad(words[0]) || findCourse(words[0])) return null;
   const keep: string[] = [];
   for (const w of words) { if (bad(w)) break; keep.push(w); }
   return titleCase(keep.join(' '));
@@ -408,7 +410,7 @@ export function validName(v: string | null | undefined): string | null {
 
 // "chamo-me Elton", "meu nome e Ana Mussa", "sou o Carlos", ou so "Elton" sozinho
 function regexName(text: string): string | null {
-  const m = text.match(/(?:chamo[- ]me|meu nome (?:e|é)|me chamo|sou (?:o|a)|aqui (?:e|é) (?:o|a)|o meu nome (?:e|é))\s+([A-Za-zÀ-ÿ'-]+(?:\s+[A-Za-zÀ-ÿ'-]+)?)/i);
+  const m = text.match(/(?:chamo[- ]me|meu nome (?:e|é)|me chamo|sou (?:o|a)|aqui (?:e|é) (?:o|a)|o meu nome (?:e|é)|\bnome\s*:)\s*([A-Za-zÀ-ÿ'-]+(?:\s+[A-Za-zÀ-ÿ'-]+)?)/i);
   if (m) return validName(m[1].replace(/\s+(e|da|de|do|vou|quero|estou)$/i, ''));
   return null;
 }
@@ -543,7 +545,9 @@ export async function understand(text: string, expecting: string, slot: Slot = n
     const inst = text.match(/\b((?:instituto|escola|centro|faculdade|academia|universidade)\s+[A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+){0,6})/i);
     if (inst && /^(instituto|escola|centro|faculdade|academia)/i.test(inst[1])) out.university = inst[1].trim().replace(/[.,;!]+$/, '');
   }
-  if (slot === 'university' && !out.university && !byRule && !/\?/.test(text)) {
+  // "Ainda estou a pensar no curso" nao e uma universidade (auditoria 09/12).
+  if (slot === 'university' && !out.university && !byRule && !/\?/.test(text)
+      && !/\b(ainda|pensar|pensando|nao sei|nao tenho|decidi\w*|qualquer|nenhuma)\b/.test(norm(text))) {
     const ans = text.trim().replace(/^(na|no|em|e|é|pra|para|a|o)\s+/i, '').replace(/[.!😊🙂]+$/u, '');
     if (ans.split(/\s+/).length <= 8 && /^[A-Za-zÀ-ÿ0-9.' -]+$/.test(ans) && /[A-Za-zÀ-ÿ]{2,}/.test(ans)
         && !BAD_NAMES.has(norm(ans.split(/\s+/)[0]))) {

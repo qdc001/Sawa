@@ -334,9 +334,10 @@ export const T = {
     'Começa pelo capítulo 1 de todas as disciplinas, que é grátis, e vê se o método resulta contigo.',
     'Se quiseres continuar: 2 meses sai mais barato por mês, e não renova sozinho. E se 5 amigos entrarem pelo teu link de convite, ganhas 7 dias do modo Super Nerd.',
   ],
+  // Serve para "e seguro?" e para "como posso confiar que vao mandar?" (auditoria 09/12).
   paymentSafe: [
-    'É sim, [NOME].',
-    'Pagas por M-Pesa ou e-Mola, directamente da operadora, e envias a foto do comprovativo. Normalmente a confirmação chega em poucos minutos.',
+    'Percebo a tua dúvida, [NOME]. 😊',
+    'Pagas por M-Pesa ou e-Mola, directamente da operadora, e envias a foto do comprovativo. Assim que o recebermos, activamos o teu acesso, normalmente em poucos minutos.',
     'E não renova sozinho: só pagas quando quiseres.',
   ],
   friendReferral: [

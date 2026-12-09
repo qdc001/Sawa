@@ -403,6 +403,53 @@ async function main() {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  {
+    console.log('\n== Auditoria 09/12: nomes, universidade, confianca, modelo da Meta');
+    const GREET: LeizProState = { ...INITIAL_STATE, step: 'diagnosis', lastKey: 'greeting', lastQuestion: 'greeting' };
+    const run = async (st: LeizProState, t: string) => (await runTurn(st, t)).d;
+    {
+      const d = await run(GREET, 'Nome :Casaltina e prentedo ir pra\nEduardo molhane');
+      ok(d.next.name === 'Casaltina' && d.next.university === 'UEM', '"Nome :Casaltina ... Eduardo molhane" -> Casaltina, UEM', `${d.next.name} ${d.next.university}`);
+      const d2 = await run(GREET, 'Arquitetura, UEM');
+      ok(d2.next.name !== 'Arquitetura' && !/Arquitetura!/.test(d2.parts.join(' ')), '"Arquitetura, UEM" -> o curso nao e o nome', `${d2.next.name} ${d2.parts.join(' ').slice(0, 60)}`);
+      const d3 = await run(GREET, 'Sou Victor, uni lincungo');
+      ok(d3.next.university === 'UniLicungo', '"uni lincungo" -> UniLicungo', `${d3.next.university}`);
+      const d4 = await run(GREET, 'Jonasse Marcelino,estou a concorrer para Unilicongo...');
+      ok(d4.next.university === 'UniLicungo', '"Unilicongo" -> UniLicungo', `${d4.next.university}`);
+    }
+    {
+      const st: LeizProState = { ...INITIAL_STATE, step: 'diagnosis', name: 'Marla', lastKey: 'askUniCourse', lastQuestion: 'askUniCourse' };
+      for (const t of ['Ainda estou a pensar no curso', 'Ainda não tenho o curso que quero fazer']) {
+        const d = await run(st, t);
+        ok(!d.next.university && !/candidatar na Ainda/.test(d.parts.join(' ')), `"${t}" nao e universidade`, `${d.next.university} ${d.parts.join(' ').slice(0, 80)}`);
+      }
+    }
+    {
+      const COM: LeizProState = { ...B, step: 'ask_commitment', lastKey: 'vaccineCommitment', lastQuestion: 'vaccineCommitment' };
+      const d = await run(COM, 'Podes confiar');
+      ok(d.action === 'send_pdf', 'compromisso + "Podes confiar" -> pacotes (nao "o pagamento e seguro")', `${d.action} ${d.reason}`);
+      const PAY: LeizProState = { ...B, step: 'paying', pkg: 'Pacote A', lastKey: 'paymentChannels', lastQuestion: 'paymentChannels' };
+      const d2 = await run(PAY, 'Como posso confiar que vão mandar?');
+      const txt = d2.parts.join(' ');
+      ok(!/^É sim/.test(txt) && /activamos o teu acesso/.test(txt), '"Como posso confiar...?" -> sem "É sim"', txt.slice(0, 80));
+    }
+    {
+      const PDF: LeizProState = { ...B, course: 'Direito', examSubjects: ['Português', 'História'], hardSubject: 'História', step: 'pdf_sent', lastKey: 'packagesPdf', lastQuestion: 'packagesPdf' };
+      const d = await run(PDF, 'Fico com o pacote A.');
+      ok(/Pacote A\*: História/.test(d.parts.join(' ')), 'Pacote A com a disciplina mais dificil (Historia, nao Portugues)', d.parts[0]);
+      const d2 = await run({ ...PDF, hardSubject: null }, 'Fico com o pacote A.');
+      ok(!/Pacote A\*: Português/.test(d2.parts.join(' ')), 'Pacote A sem disciplina mais dificil -> nao adivinha', d2.parts[0]);
+    }
+    {
+      ok(splitForTemplate('Daniel, muitos estudantes conseguem os 5 colegas.', 'Danilton').join(' | ') === 'Daniel! | Muitos estudantes conseguem os 5 colegas.', 'modelo da Meta: "Daniel, ..." usa Daniel (nao o perfil Danilton)', splitForTemplate('Daniel, muitos estudantes conseguem os 5 colegas.', 'Danilton').join(' | '));
+      const s2 = splitForTemplate('Sem problema, Marla! 😊 A Zona Nerd prepara-te.', 'Marlajuliocumbe');
+      ok(s2[0] === 'Marla!' && !/Marla/.test(s2[1]), 'modelo da Meta: "Sem problema, Marla!" sem nome repetido', s2.join(' | '));
+      const s3 = splitForTemplate('Júlia, se agora não for o momento, diz-me.', 'Ju');
+      ok(s3[0] === 'Júlia!', 'modelo da Meta: "Júlia, ..." usa Júlia (nao o perfil Ju)', s3.join(' | '));
+    }
+  }
+
   console.log(`\n==== ${total} verificacoes · ${fails} falhas`);
   if (fails) process.exitCode = 1;
 }

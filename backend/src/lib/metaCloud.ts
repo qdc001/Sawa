@@ -253,6 +253,22 @@ export function splitForTemplate(text: string, firstName: string | null): [strin
     t = t.replace(EMOJI_RUN, '');
     return [fallback1, cap(t.trim())];
   }
+  // O texto ja traz o nome que o estudante deu ("Daniel, muitos estudantes...",
+  // "Sem problema, Marla! 😊 ..."): usa-o no {{1}} em vez do nome do perfil
+  // (auditoria 09/12: "Olá, Danilton! Daniel, ...", "Olá, Ju! Júlia, ...").
+  {
+    const lead = t.match(/^([A-ZÀ-Ý][a-zà-ÿ'-]{1,19})\s*,\s*/u);
+    if (lead && !/^(Sim|Claro|Certo|Boa|Combinado|Obrigad[oa]|Percebo|Compreendo|Quero|Se|Como|Quando)$/.test(lead[1])) {
+      return [`${lead[1]}!`, cap(t.slice(lead[0].length).trim())];
+    }
+    const mid = t.match(/^([A-Za-zÀ-ÿ ]{2,25}),\s*([A-ZÀ-Ý][a-zà-ÿ'-]{1,19})([!.])\s*/u);
+    if (mid) {
+      let rest = t.slice(mid[0].length);
+      const emo = rest.match(EMOJI_RUN)?.[0] || '';
+      rest = rest.slice(emo.length).trim();
+      return [`${mid[2]}!`, `${cap(mid[1].trim())}${mid[3]}${emo.trim() ? ' ' + emo.trim() : ''} ${rest}`.trim()];
+    }
+  }
   // Comeca pelo nome: "Ana, o teu acesso termina hoje."
   if (name) {
     const m = t.match(new RegExp(`^${escRe(name)}\\s*[,!.]\\s*`, 'iu'));
