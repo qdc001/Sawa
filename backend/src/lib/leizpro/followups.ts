@@ -133,7 +133,13 @@ async function discardStalePending(): Promise<void> {
   }
 }
 
+// 09/12: os follow-ups pararam as 18h41 (as respostas continuaram): uma volta
+// ficou presa (envio sem resposta) e "running" nunca voltou a false. Uma volta
+// com mais de 15 minutos ja nao bloqueia as seguintes.
 let running = false;
+let runningSince = 0;
+let runId = 0;
+export const STUCK_RUN_MS = 15 * 60_000;
 
 async function dispatch(io: any, workspaceId: string, suggestion: any): Promise<void> {
   if (io) io.to(`workspace:${workspaceId}`).emit('aiSales:suggestion', suggestion);
@@ -342,8 +348,11 @@ async function startReguaForManualPackages(): Promise<void> {
 }
 
 export async function runLeizProFollowups(io: any): Promise<void> {
-  if (running) return;
+  if (running && Date.now() - runningSince < STUCK_RUN_MS) return;
+  if (running) console.error(`[leizpro] follow-ups: a volta anterior esta presa ha ${Math.round((Date.now() - runningSince) / 60_000)} min; arranca uma nova`);
   running = true;
+  runningSince = Date.now();
+  const myRun = ++runId;
   try {
     await startReguaForManualPackages().catch((e) => console.error('[leizpro] regua manual falhou:', e?.message || e));
     await cleanupPendingReguaWithoutContext().catch((e) => console.error('[leizpro] limpeza da regua falhou:', e?.message || e));
@@ -520,7 +529,7 @@ export async function runLeizProFollowups(io: any): Promise<void> {
       return disabledCache.get(ws)!.includes(c);
     }).catch((e) => console.error('[leizpro] acesso activo falhou:', e?.message || e));
   } finally {
-    running = false;
+    if (myRun === runId) running = false;
   }
 }
 

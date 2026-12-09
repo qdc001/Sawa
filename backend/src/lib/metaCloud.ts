@@ -128,15 +128,28 @@ export async function windowOpenFor(contactId: string): Promise<boolean> {
 
 // ---------- Envio ----------
 
+const SEND_TIMEOUT_MS = 45_000;
+
 type GraphResult = { ok: boolean; id?: string; code?: number; error?: string };
 
 async function graphSend(c: Cloud, body: any): Promise<GraphResult> {
+  try {
+    return await graphSendRaw(c, body);
+  } catch (e: any) {
+    const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+    return { ok: false, error: timeout ? `Sem resposta do WhatsApp em ${SEND_TIMEOUT_MS / 1000} s.` : String(e?.message || e).slice(0, 200) };
+  }
+}
+
+async function graphSendRaw(c: Cloud, body: any): Promise<GraphResult> {
   if (c.provider === 'ycloud') {
     // Mesmo conteudo da Meta, mas from/to em E.164 e sem messaging_product.
     const r = await fetch(`${YC}/whatsapp/messages/sendDirectly`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': c.token },
       body: JSON.stringify({ ...body, from: `+${c.phoneId}`, to: `+${String(body.to).replace(/\D/g, '')}` }),
+      // 09/12: sem limite, um envio sem resposta prendia a volta dos follow-ups.
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
     const data: any = await r.json().catch(() => ({}));
     const code = Number(data?.whatsappApiError?.code || data?.error?.whatsappApiError?.code) || undefined;
@@ -148,6 +161,7 @@ async function graphSend(c: Cloud, body: any): Promise<GraphResult> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.token}` },
     body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', ...body }),
+    signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
   });
   const data: any = await r.json().catch(() => ({}));
   if (r.ok) return { ok: true, id: data?.messages?.[0]?.id };
@@ -355,6 +369,7 @@ export async function markRead(c: Cloud, messageId: string, typing = false): Pro
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.token}` },
     body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: messageId, ...(typing ? { typing_indicator: { type: 'text' } } : {}) }),
+    signal: AbortSignal.timeout(15_000),
   }).catch(() => {});
 }
 
