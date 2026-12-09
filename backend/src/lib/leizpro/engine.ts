@@ -767,8 +767,11 @@ export function decide(stIn: LeizProState, u0: Understanding, rawText = ''): Dec
     return say('notInterested', closed, 'followup', 'nao quer / nao esta interessado: despedida, sem mais follow-ups');
   }
   // "Pacote 3", "o segundo pacote": confirma a letra com a lista (a ordem do PDF nao e a do texto).
+  // "2" sozinho a "com qual dos pacotes?" (auditoria 09/12) tambem; a "1 mes ou 2 meses?" nao.
+  const lq = norm(lastQuestionText(st) || '');
+  const bareNum = /^(o )?[1-4]\W*$/.test(text) && /pacote/.test(lq) && !/\bmes(es)?\b/.test(lq);
   if (['pdf_sent', 'followup'].includes(st.step) && !u.pkg
-      && /\bpacote\s*(n[o.º°]?\s*)?[1-4]\b|\b(primeiro|segundo|terceiro|quarto|ultimo|1o|2o|3o|4o) pacote\b|^(o |quero o |fico com o )?(primeiro|segundo|terceiro|quarto|ultimo)\W*$/.test(text)) {
+      && (bareNum || /\bpacote\s*(n[o.º°]?\s*)?[1-4]\b|\b(primeiro|segundo|terceiro|quarto|ultimo|1o|2o|3o|4o) pacote\b|^(o |quero o |fico com o )?(primeiro|segundo|terceiro|quarto|ultimo)\W*$/.test(text))) {
     if (st.lastKey === 'pkgWhich') return handoff(st, `disse o pacote por numero outra vez ("${rawText.trim().slice(0, 40)}"): a equipa confirma`);
     return say('pkgWhich', st, 'pdf_sent', 'disse o pacote por numero: confirma a letra');
   }

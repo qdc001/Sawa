@@ -442,6 +442,17 @@ async function main() {
       ok(!/Pacote A\*: Português/.test(d2.parts.join(' ')), 'Pacote A sem disciplina mais dificil -> nao adivinha', d2.parts[0]);
     }
     {
+      const ASK: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'askPackage', lastQuestion: 'askPackage' };
+      const d = await run(ASK, '2');
+      ok(d.next.lastKey === 'pkgWhich', '"Com qual dos pacotes?" + "2" -> confirma a letra', `${d.action} ${d.next.lastKey} ${d.reason}`);
+      for (const t of ['B', 'D']) {
+        const d2 = await run(d.next, t);
+        ok(d2.next.step === 'paying' && String(d2.next.pkg).startsWith(`Pacote ${t}`), `... "${t}" -> Pacote ${t} e canais`, `${d2.next.step} ${d2.next.pkg}`);
+      }
+      const MON: LeizProState = { ...B, step: 'pdf_sent', lastKey: 'fuPkg1', lastQuestion: 'fuPkg1' };
+      ok((await run(MON, '1')).next.lastKey !== 'pkgWhich', '"1 mes ou 2 meses?" + "1" nao pede a letra');
+    }
+    {
       ok(splitForTemplate('Daniel, muitos estudantes conseguem os 5 colegas.', 'Danilton').join(' | ') === 'Daniel! | Muitos estudantes conseguem os 5 colegas.', 'modelo da Meta: "Daniel, ..." usa Daniel (nao o perfil Danilton)', splitForTemplate('Daniel, muitos estudantes conseguem os 5 colegas.', 'Danilton').join(' | '));
       const s2 = splitForTemplate('Sem problema, Marla! 😊 A Zona Nerd prepara-te.', 'Marlajuliocumbe');
       ok(s2[0] === 'Marla!' && !/Marla/.test(s2[1]), 'modelo da Meta: "Sem problema, Marla!" sem nome repetido', s2.join(' | '));
