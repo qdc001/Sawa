@@ -415,6 +415,8 @@ async function main() {
       ok(d2.next.name !== 'Arquitetura' && !/Arquitetura!/.test(d2.parts.join(' ')), '"Arquitetura, UEM" -> o curso nao e o nome', `${d2.next.name} ${d2.parts.join(' ').slice(0, 60)}`);
       const d3 = await run(GREET, 'Sou Victor, uni lincungo');
       ok(d3.next.university === 'UniLicungo', '"uni lincungo" -> UniLicungo', `${d3.next.university}`);
+      const d5 = await run(GREET, 'Edna,e estou a me preparar para U EM\nUniversidade pedagógica\nCorreção');
+      ok(d5.next.name === 'Edna' && !/Correção/.test(d5.parts.join(' ')), '"Edna... / Universidade pedagogica / Correção" -> Edna (nao "Correção")', `${d5.next.name} ${d5.parts[0]}`);
       const d4 = await run(GREET, 'Jonasse Marcelino,estou a concorrer para Unilicongo...');
       ok(d4.next.university === 'UniLicungo', '"Unilicongo" -> UniLicungo', `${d4.next.university}`);
     }

@@ -387,6 +387,8 @@ const NOT_A_NAME = new Set([
   'direito', 'engenharia', 'economia', 'gestao', 'contabilidade', 'enfermagem', 'psicologia', 'jornalismo', 'nutricao', 'informatica',
   'laboratorio', 'educacao', 'ensino', 'licenciatura', 'curso', 'professor', 'professora', 'ul', 'ifp', 'isp', 'up', 'universidade',
   'exame', 'exames', 'admissao', 'estudar', 'aluno', 'aluna', 'mana', 'mano', 'senhor', 'senhora', 'dona', 'doutor', 'dr',
+  // Auditoria 09/12: "Edna, UEM / Universidade pedagogica / Correção" -> "Prazer, Correção!".
+  'correcao', 'corrijo', 'corrigir', 'corrigindo', 'errado', 'errei', 'engano', 'desculpa', 'desculpe', 'perdao', 'alias', 'digo',
 ]);
 
 export function titleCase(v: string): string {
