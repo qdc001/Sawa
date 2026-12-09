@@ -428,6 +428,14 @@ async function main() {
       }
     }
     {
+      const CONN: LeizProState = { ...B, step: 'connection', lastKey: 'connection', lastQuestion: 'connection' };
+      const d = await run(CONN, 'Sim já tentei estudar \nE ainda estou a estudar, \nO mais difícil \nE resolver os exames passados');
+      const txt = d.parts.join(' ');
+      ok(!/Boa pergunta/.test(txt) && d.next.step !== 'connection', '"O mais dificil e resolver os exames passados" -> resposta, nao pergunta', `${d.next.step} ${txt.slice(0, 80)}`);
+      const d2 = await run(CONN, 'Vai ter exames passados?');
+      ok(/exames anteriores/.test(d2.parts.join(' ')), '"Vai ter exames passados?" continua a ser pergunta', d2.parts.join(' ').slice(0, 80));
+    }
+    {
       const COM: LeizProState = { ...B, step: 'ask_commitment', lastKey: 'vaccineCommitment', lastQuestion: 'vaccineCommitment' };
       const d = await run(COM, 'Podes confiar');
       ok(d.action === 'send_pdf', 'compromisso + "Podes confiar" -> pacotes (nao "o pagamento e seguro")', `${d.action} ${d.reason}`);

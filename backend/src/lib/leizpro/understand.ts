@@ -105,7 +105,8 @@ const RULES: Array<[Intent, RegExp]> = [
   ['telemovel_fraco', /\b(telemovel|celular|smartphone) (fraco|lento|velho)\b|\binternet (cara|fraca)\b|\b(sem|poucos) megas\b/],
   ['partilhar_conta', /\b(partilhar|dividir|usar a mesma) (a )?conta\b/],
   // "Vai ter exames anteriores?" (auditoria 08/12): o texto do guia fala dos exames anteriores.
-  ['cobre_exame', /\b(cobre tudo|sai no exame|cai no exame|vem no exame|(exames?|provas?|testes?) (anteriores|passad[oa]s|antig[oa]s|dos anos anteriores|de anos anteriores|de admissao anteriores|resolvid[oa]s))\b/],
+  // "O mais dificil e resolver os exames passados" (auditoria 09/12) e resposta ao diagnostico, nao pergunta.
+  ['cobre_exame', /^(?![^?]*\b(dificil|dificuldade|custa|complicad\w*)\b[^?]*$)[\s\S]*\b(cobre tudo|sai no exame|cai no exame|vem no exame|(exames?|provas?|testes?) (anteriores|passad[oa]s|antig[oa]s|dos anos anteriores|de anos anteriores|de admissao anteriores|resolvid[oa]s))\b/],
   ['horas_estudo', /\b((quantas|qtas) horas|quanto tempo|quantos minutos) (por dia|por semana|devo estudar|tenho (de|que) estudar|preciso (de )?estudar|de estudo|e preciso|vou estudar)\b|\bhoras por dia\b|\bquanto tempo por dia\b/],
   ['universidade_fora', /\b(nao (vejo|tem|encontro) (a )?minha universidade|minha universidade nao)/],
   ['indicar_amigo', /\b(conheco alguem|tenho (um|uma) (amigo|amiga|colega)|meu (amigo|colega) (tambem )?quer|minha (amiga|colega) (tambem )?quer)/],
