@@ -698,7 +698,6 @@ export async function personWeekReport(workspaceId: string, p: Person, from: str
       + `Dessas, participei efectivamente em ${ownDone} da minha responsabilidade e ${othersDone} de outros colaboradores, totalizando ${n(ownDone + othersDone, 'sessão participada', 'sessões participadas')}.`
       + (unmarked ? ` ${unmarked === 1 ? 'Uma sessão ainda não foi marcada' : `${unmarked} sessões ainda não foram marcadas`} como feita ou não feita.` : ''));
   }
-  paras.push('Fiz ______ sessões de onboarding.');
 
   // --- Estudantes recebidos ---
   if (!p.associateId) paras.push('Durante a semana recebi ______ novos estudantes.');
@@ -710,6 +709,7 @@ export async function personWeekReport(workspaceId: string, p: Person, from: str
       ? `Durante a semana recebi 1 novo estudante, de ${lowerFirst(cats[0][0])}.`
       : `Durante a semana recebi ${students.length} novos estudantes, dos quais ${joinPt(parts)}.`);
   }
+  paras.push('Fiz ______ sessões de onboarding.');
 
   const stLabel = (s: { code: string; name: string } | null) => (s ? `${s.code} · ${s.name}` : null);
   const sections: ReportSection[] = [
