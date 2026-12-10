@@ -2327,11 +2327,19 @@ export async function generateLeizProFollowup(opts: { workspaceId: string; conta
       && !(latest + 1 === REGUA_DAYS.length - 1 && st.regua!.sent === 0)) latest++;
     if (latest > st.regua!.sent) st = { ...st, regua: { ...st.regua!, sent: latest } };
   }
-  // Nunca dois follow-ups automaticos a menos de 20 horas um do outro.
+  // Nunca dois follow-ups automaticos a menos de 20 horas um do outro, sem o
+  // estudante responder pelo meio (09/12: Isabel e Lucia responderam ao follow-up
+  // do compromisso, receberam os pacotes com "hoje as 18h" e o contacto das 18h
+  // ficou bloqueado pelo follow-up da manha).
+  const lastIn = await prisma.message.findFirst({
+    where: { contactId: opts.contactId, direction: 'INBOUND', isInternal: false },
+    orderBy: { createdAt: 'desc' }, select: { createdAt: true },
+  });
+  const fuSince = Math.max(Date.now() - 20 * 3_600_000, lastIn?.createdAt.getTime() ?? 0);
   const recentFu = await prisma.aiSalesSuggestion.findFirst({
     where: {
       contactId: opts.contactId, modelUsed: { in: ['leizpro:regua', 'leizpro:etapa', 'leizpro:pagamento'] },
-      status: { in: ['SENT', 'APPROVED', 'EDITED', 'PENDING'] }, createdAt: { gte: new Date(Date.now() - 20 * 3_600_000) },
+      status: { in: ['SENT', 'APPROVED', 'EDITED', 'PENDING'] }, createdAt: { gte: new Date(fuSince) },
     },
     select: { id: true },
   });
