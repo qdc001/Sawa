@@ -5,12 +5,19 @@ import {
   AlignmentType, BorderStyle, Document, HeadingLevel, Packer, PageOrientation, Paragraph, ShadingType, Table, TableCell, TableRow, TextRun, WidthType,
 } from 'docx';
 import { buildXlsx, XlsxSheet } from './xlsxWriter';
+import { renderStyledDocx, renderStyledPdf } from './reportStyled';
 
 export type ReportCell = string | number | null;
-export type ReportTable = { title?: string; columns: string[]; rows: ReportCell[][]; numeric?: number[]; empty?: string };
+// pills: colunas com "pilulas" de cor (ICT, estado); widths: % de cada coluna; note: linha pequena por baixo (so no modelo 'brand').
+export type ReportTable = { title?: string; columns: string[]; rows: ReportCell[][]; numeric?: number[]; empty?: string; pills?: number[]; widths?: number[]; note?: string };
 // paragraphs: texto corrido (normal, nao cinzento). portrait: pagina ao alto (por defeito deitada).
 export type ReportSection = { heading: string; intro?: string; paragraphs?: string[]; bullets?: string[]; tables?: ReportTable[] };
-export type ReportDoc = { title: string; subtitle: string; generatedAt: string; sections: ReportSection[]; meta?: string[]; portrait?: boolean };
+export type ReportKpi = { label: string; value: string; sub?: string; color?: string };
+// style 'brand': modelo com faixa, quadros de numeros e cores (reportStyled.ts).
+export type ReportDoc = {
+  title: string; subtitle: string; generatedAt: string; sections: ReportSection[]; meta?: string[]; portrait?: boolean;
+  style?: 'brand'; brand?: string; kpis?: ReportKpi[]; signature?: boolean;
+};
 
 const cellText = (v: ReportCell) => (v === null || v === undefined || v === '' ? '—' : String(v));
 
@@ -180,12 +187,12 @@ export async function sendReport(res: any, doc: ReportDoc, format: string, fileB
   if (format === 'docx') {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${fileBase}.docx"`);
-    return res.send(await renderDocx(doc));
+    return res.send(doc.style === 'brand' ? await renderStyledDocx(doc) : await renderDocx(doc));
   }
   if (format === 'pdf') {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${fileBase}.pdf"`);
-    return res.send(await renderPdf(doc));
+    return res.send(doc.style === 'brand' ? await renderStyledPdf(doc) : await renderPdf(doc));
   }
   if (format === 'xlsx') {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

@@ -9,6 +9,7 @@ import {
   scopeStudents, text, weekStart,
 } from '../lib/financeCommon';
 import { ReportCell, ReportDoc, ReportSection, ReportTable, sendReport } from '../lib/reportDoc';
+import { kpiColor } from '../lib/reportStyled';
 
 const router = Router();
 
@@ -612,7 +613,7 @@ router.get('/deliveries', async (req: AuthRequest, res: Response, next) => {
 });
 
 // ---------- Relatorio semanal de um colaborador (Envios e ICT) ----------
-// Escrito na primeira pessoa: "Nesta semana fiz X entregas...". A semana e escolhida no ecra (por defeito de quinta a quinta).
+// Escrito na primeira pessoa: "Nesta semana fiz X entregas...". A semana e escolhida no ecra (por defeito de quinta a quarta).
 type Person = { key: string; name: string; associateId: string | null; userId: string | null };
 
 async function reportPeople(req: AuthRequest): Promise<Person[]> {
@@ -718,7 +719,8 @@ export async function personWeekReport(workspaceId: string, p: Person, from: str
       heading: 'Trabalhos enviados',
       intro: `ICT = Índice de Conformidade do Trabalho (0 a 100), dado pelo revisor.${avg !== null ? ` ICT médio da semana: cerca de ${avg}.` : ''}`,
       tables: [{
-        columns: ['Data', 'Estudante', 'O que foi enviado', 'ICT', 'Porquê deste ICT'], numeric: [3],
+        columns: ['Data', 'Estudante', 'O que foi enviado', 'ICT', 'Porquê deste ICT'], numeric: [3], pills: [3], widths: [13, 19, 26, 11, 31],
+        note: 'ICT: verde a partir de 75 · amarelo de 50 a 74 · vermelho abaixo de 50',
         rows: deliveries.map((d) => [dmy(maputoDay(d.sentAt)), stLabel(d.student), d.workLabel || d.subject, d.ict === null ? 'Sem ICT' : d.ict, d.ictReason]),
         empty: 'Nenhum trabalho enviado nesta semana.',
       }],
@@ -726,7 +728,7 @@ export async function personWeekReport(workspaceId: string, p: Person, from: str
     {
       heading: 'Sessões',
       tables: [{
-        columns: ['Dia', 'Hora', 'Sessão', 'Responsável', 'Estado'],
+        columns: ['Dia', 'Hora', 'Sessão', 'Responsável', 'Estado'], pills: [4], widths: [14, 9, 37, 22, 18],
         rows: sessions.map((s) => [dmy(s.day), `${String(s.hour).padStart(2, '0')}h`, `${s.number ? `S${s.number} · ` : ''}${s.student ? stLabel(s.student) : s.title}`,
           mine(s) ? 'Eu' : s.associate?.name || '—', s.status === 'done' ? 'Feita' : s.status === 'not_done' ? 'Não feita' : 'Por marcar']),
         empty: 'Nenhuma sessão nesta semana.',
@@ -735,7 +737,7 @@ export async function personWeekReport(workspaceId: string, p: Person, from: str
     ...(students.length ? [{
       heading: 'Estudantes recebidos',
       tables: [{
-        columns: ['Entrada', 'Nº', 'Estudante', 'Categoria', 'Pacote'],
+        columns: ['Entrada', 'Nº', 'Estudante', 'Categoria', 'Pacote'], widths: [14, 9, 30, 29, 18],
         rows: students.map((s) => [dmy(dayOf(s.entryDate) || maputoDay(s.createdAt)), s.code, s.name, s.project, s.packageTier]),
       }],
     }] : []),
@@ -743,6 +745,14 @@ export async function personWeekReport(workspaceId: string, p: Person, from: str
   return {
     title: 'Relatório semanal',
     subtitle: p.name,
+    style: 'brand',
+    brand: 'M.E.T.A · Klaru CRM',
+    kpis: [
+      { label: 'Entregas', value: String(deliveries.length) },
+      { label: 'ICT médio', value: avg === null ? '—' : String(avg), color: kpiColor(avg) },
+      { label: 'Sessões participadas', value: String(ownDone + othersDone), sub: `de ${sessions.length}` },
+      { label: 'Novos estudantes', value: p.associateId ? String(students.length) : '—' },
+    ],
     meta: [`Data de início: ${fullDay(from)}`, `Data de término: ${fullDay(to)}`],
     generatedAt: now(),
     portrait: true,

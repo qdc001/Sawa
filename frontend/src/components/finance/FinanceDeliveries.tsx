@@ -19,11 +19,12 @@ type Person = { key: string; name: string; associateId: string | null; userId: s
 const WEEKDAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const START_KEY = 'klaru.weekReportStart';
 const dow = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay();
-// A semana que acabou no ultimo dia `start` (hoje incluido): de `start` a `start`, como pedido (por defeito quinta a quinta).
+// A ultima semana completa (ou a que acaba hoje): 7 dias, do dia `start` ao dia antes dele (por defeito quinta a quarta).
 const lastWeek = (start: number) => {
   const today = maputoToday();
-  const to = addDays(today, -((dow(today) - start + 7) % 7));
-  return { from: addDays(to, -7), to };
+  const end = (start + 6) % 7;
+  const to = addDays(today, -((dow(today) - end + 7) % 7));
+  return { from: addDays(to, -6), to };
 };
 
 // Relatorio semanal de uma pessoa, em Word ou PDF.
