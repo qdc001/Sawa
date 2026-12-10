@@ -611,6 +611,164 @@ router.get('/deliveries', async (req: AuthRequest, res: Response, next) => {
   } catch (e) { next(e); }
 });
 
+// ---------- Relatorio semanal de um colaborador (Envios e ICT) ----------
+// Escrito na primeira pessoa: "Nesta semana fiz X entregas...". A semana e escolhida no ecra (por defeito de quinta a quinta).
+type Person = { key: string; name: string; associateId: string | null; userId: string | null };
+
+async function reportPeople(req: AuthRequest): Promise<Person[]> {
+  const workspaceId = req.user!.workspaceId;
+  const [associates, users] = await Promise.all([
+    prisma.financeAssociate.findMany({ where: { workspaceId }, select: { id: true, name: true, userId: true } }),
+    prisma.user.findMany({ where: { workspaceId }, select: { id: true, name: true } }),
+  ]);
+  const people: Person[] = associates.map((a) => ({ key: `a:${a.id}`, name: a.name, associateId: a.id, userId: a.userId }));
+  const linked = new Set(associates.map((a) => a.userId).filter(Boolean));
+  for (const u of users) if (!linked.has(u.id)) people.push({ key: `u:${u.id}`, name: u.name, associateId: null, userId: u.id });
+  people.sort((a, b) => a.name.localeCompare(b.name));
+  // O colaborador so tira o seu.
+  return isAdmin(req) ? people : people.filter((p) => p.userId === req.user!.id);
+}
+
+const WEEKDAY_NAMES = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+const fullDay = (day: string) => `${WEEKDAY_NAMES[dayDate(day).getUTCDay()]}, ${longDay(day)} de ${day.slice(0, 4)}`;
+const lowerFirst = (t: string) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+// "a, b e c"
+const joinPt = (l: string[]) => (l.length <= 1 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`);
+const groupCount = <T,>(l: T[], key: (x: T) => string) => {
+  const m = new Map<string, number>();
+  for (const x of l) m.set(key(x), (m.get(key(x)) || 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+};
+
+export async function personWeekReport(workspaceId: string, p: Person, from: string, to: string): Promise<ReportDoc> {
+  const start = maputoStart(from), end = maputoStart(addDays(to, 1));
+  const [deliveries, sessions, students] = await Promise.all([
+    prisma.workDelivery.findMany({
+      where: {
+        workspaceId, sentAt: { gte: start, lt: end },
+        OR: [...(p.userId ? [{ sentById: p.userId }] : []), ...(p.associateId ? [{ student: { associateId: p.associateId } }] : [])],
+      },
+      orderBy: { sentAt: 'asc' },
+      include: { student: { select: { code: true, name: true } } },
+    }),
+    prisma.defenseSession.findMany({
+      where: {
+        workspaceId, day: { gte: from, lte: to },
+        OR: [
+          ...(p.userId ? [{ participants: { some: { userId: p.userId } } }, { associate: { userId: p.userId } }] : []),
+          ...(p.associateId ? [{ associateId: p.associateId }] : []),
+        ],
+      },
+      orderBy: [{ day: 'asc' }, { hour: 'asc' }],
+      include: { associate: { select: { name: true, userId: true } }, student: { select: { code: true, name: true } } },
+    }),
+    p.associateId ? prisma.financeStudent.findMany({
+      where: {
+        workspaceId, associateId: p.associateId,
+        OR: [{ entryDate: { gte: dayDate(from), lte: dayDate(to) } }, { entryDate: null, createdAt: { gte: start, lt: end } }],
+      },
+      orderBy: { name: 'asc' },
+      select: { code: true, name: true, project: true, packageTier: true, entryDate: true, createdAt: true },
+    }) : Promise.resolve([]),
+  ]);
+
+  // --- Entregas ---
+  const paras: string[] = [];
+  const withIct = deliveries.filter((d) => d.ict !== null);
+  const avg = withIct.length ? Math.round(withIct.reduce((a, d) => a + d.ict!, 0) / withIct.length) : null;
+  if (!deliveries.length) paras.push('Nesta semana não fiz entregas de trabalhos.');
+  else {
+    const types = groupCount(deliveries, (d) => lowerFirst(d.workLabel || d.subject));
+    const parts = types.map(([t, k]) => `${k} ${k === 1 ? 'era' : 'eram'} ${t}`);
+    paras.push(deliveries.length === 1
+      ? `Nesta semana fiz 1 entrega: ${types[0][0]}${avg !== null ? `, com ICT de ${avg}` : ''}.`
+      : `Nesta semana fiz ${deliveries.length} entregas, das quais ${joinPt(parts)}.${avg !== null
+        ? ` Os trabalhos enviados tiveram um ICT médio de cerca de ${avg}${withIct.length < deliveries.length ? ` (${withIct.length} com ICT e ${deliveries.length - withIct.length} sem ICT)` : ''}.`
+        : ' Nenhum dos trabalhos enviados teve ICT.'}`);
+  }
+
+  // --- Sessoes ---
+  const mine = (s: (typeof sessions)[number]) => (!!p.associateId && s.associateId === p.associateId) || (!!p.userId && s.associate?.userId === p.userId);
+  const own = sessions.filter(mine), others = sessions.filter((s) => !mine(s));
+  const ownDone = own.filter((s) => s.status === 'done').length, othersDone = others.filter((s) => s.status === 'done').length;
+  const unmarked = sessions.filter((s) => !s.status).length;
+  if (!sessions.length) paras.push('Nesta semana não estava previsto que eu participasse em nenhuma sessão.');
+  else {
+    paras.push(`Estava previsto que eu participasse em ${n(sessions.length, 'sessão', 'sessões')}, das quais ${own.length} ${own.length === 1 ? 'era' : 'eram'} da minha responsabilidade e ${others.length} da responsabilidade de outros colaboradores. `
+      + `Dessas, participei efectivamente em ${ownDone} da minha responsabilidade e ${othersDone} de outros colaboradores, totalizando ${n(ownDone + othersDone, 'sessão participada', 'sessões participadas')}.`
+      + (unmarked ? ` ${unmarked === 1 ? 'Uma sessão ainda não foi marcada' : `${unmarked} sessões ainda não foram marcadas`} como feita ou não feita.` : ''));
+  }
+  paras.push('Fiz ______ sessões de onboarding.');
+
+  // --- Estudantes recebidos ---
+  if (!p.associateId) paras.push('Durante a semana recebi ______ novos estudantes.');
+  else if (!students.length) paras.push('Durante a semana não recebi novos estudantes.');
+  else {
+    const cats = groupCount(students, (s) => s.project || 'sem categoria indicada');
+    const parts = cats.map(([c, k]) => `${k} de ${lowerFirst(c)}`);
+    paras.push(students.length === 1
+      ? `Durante a semana recebi 1 novo estudante, de ${lowerFirst(cats[0][0])}.`
+      : `Durante a semana recebi ${students.length} novos estudantes, dos quais ${joinPt(parts)}.`);
+  }
+
+  const stLabel = (s: { code: string; name: string } | null) => (s ? `${s.code} · ${s.name}` : null);
+  const sections: ReportSection[] = [
+    { heading: 'Resumo da semana', paragraphs: paras },
+    {
+      heading: 'Trabalhos enviados',
+      intro: `ICT = Índice de Conformidade do Trabalho (0 a 100), dado pelo revisor.${avg !== null ? ` ICT médio da semana: cerca de ${avg}.` : ''}`,
+      tables: [{
+        columns: ['Data', 'Estudante', 'O que foi enviado', 'ICT', 'Porquê deste ICT'], numeric: [3],
+        rows: deliveries.map((d) => [dmy(maputoDay(d.sentAt)), stLabel(d.student), d.workLabel || d.subject, d.ict === null ? 'Sem ICT' : d.ict, d.ictReason]),
+        empty: 'Nenhum trabalho enviado nesta semana.',
+      }],
+    },
+    {
+      heading: 'Sessões',
+      tables: [{
+        columns: ['Dia', 'Hora', 'Sessão', 'Responsável', 'Estado'],
+        rows: sessions.map((s) => [dmy(s.day), `${String(s.hour).padStart(2, '0')}h`, `${s.number ? `S${s.number} · ` : ''}${s.student ? stLabel(s.student) : s.title}`,
+          mine(s) ? 'Eu' : s.associate?.name || '—', s.status === 'done' ? 'Feita' : s.status === 'not_done' ? 'Não feita' : 'Por marcar']),
+        empty: 'Nenhuma sessão nesta semana.',
+      }],
+    },
+    ...(students.length ? [{
+      heading: 'Estudantes recebidos',
+      tables: [{
+        columns: ['Entrada', 'Nº', 'Estudante', 'Categoria', 'Pacote'],
+        rows: students.map((s) => [dmy(dayOf(s.entryDate) || maputoDay(s.createdAt)), s.code, s.name, s.project, s.packageTier]),
+      }],
+    }] : []),
+  ];
+  return {
+    title: 'Relatório semanal',
+    subtitle: p.name,
+    meta: [`Data de início: ${fullDay(from)}`, `Data de término: ${fullDay(to)}`],
+    generatedAt: now(),
+    portrait: true,
+    sections,
+  };
+}
+
+router.get('/reports/person/people', async (req: AuthRequest, res: Response, next) => {
+  try { res.json(await reportPeople(req)); } catch (e) { next(e); }
+});
+
+// GET /reports/person?who=a:<associado>|u:<utilizador>&from&to&format=docx|pdf
+router.get('/reports/person', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const from = parseDate(String(req.query.from || ''), 'Data de início').toISOString().slice(0, 10);
+    const to = parseDate(String(req.query.to || ''), 'Data de término').toISOString().slice(0, 10);
+    if (to < from) throw new AppError('A data de término é antes da de início', 400);
+    if (daysBetween(from, to) > 31) throw new AppError('Escolhe no máximo 31 dias', 400);
+    const people = await reportPeople(req);
+    const p = people.find((x) => x.key === String(req.query.who || '')) || (!isAdmin(req) ? people[0] : undefined);
+    if (!p) throw new AppError(isAdmin(req) ? 'Escolhe o colaborador' : 'A tua conta não está ligada a um associado', 400);
+    const slug = p.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+    await sendReport(res, await personWeekReport(req.user!.workspaceId, p, from, to), fmt(req.query.format), `relatorio-semanal-${slug}-${from}`);
+  } catch (e) { next(e); }
+});
+
 router.get('/reports/weekly', async (req: AuthRequest, res: Response, next) => {
   try {
     const week = reqWeek(req.query.week);

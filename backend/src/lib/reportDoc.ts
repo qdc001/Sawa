@@ -8,8 +8,9 @@ import { buildXlsx, XlsxSheet } from './xlsxWriter';
 
 export type ReportCell = string | number | null;
 export type ReportTable = { title?: string; columns: string[]; rows: ReportCell[][]; numeric?: number[]; empty?: string };
-export type ReportSection = { heading: string; intro?: string; bullets?: string[]; tables?: ReportTable[] };
-export type ReportDoc = { title: string; subtitle: string; generatedAt: string; sections: ReportSection[] };
+// paragraphs: texto corrido (normal, nao cinzento). portrait: pagina ao alto (por defeito deitada).
+export type ReportSection = { heading: string; intro?: string; paragraphs?: string[]; bullets?: string[]; tables?: ReportTable[] };
+export type ReportDoc = { title: string; subtitle: string; generatedAt: string; sections: ReportSection[]; meta?: string[]; portrait?: boolean };
 
 const cellText = (v: ReportCell) => (v === null || v === undefined || v === '' ? '—' : String(v));
 
@@ -18,6 +19,7 @@ export async function renderDocx(doc: ReportDoc): Promise<Buffer> {
   const children: (Paragraph | Table)[] = [
     new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: doc.title, bold: true, size: 36 })] }),
     new Paragraph({ children: [new TextRun({ text: doc.subtitle, size: 22, color: '475569' })] }),
+    ...(doc.meta || []).map((m) => new Paragraph({ children: [new TextRun({ text: m, size: 22, bold: true })] })),
     new Paragraph({ spacing: { after: 200 }, children: [new TextRun({ text: `Gerado em ${doc.generatedAt}`, size: 18, color: '64748B' })] }),
   ];
   const border = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
@@ -25,6 +27,7 @@ export async function renderDocx(doc: ReportDoc): Promise<Buffer> {
   for (const s of doc.sections) {
     children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, spacing: { before: 300, after: 120 }, children: [new TextRun({ text: s.heading, bold: true, size: 28 })] }));
     if (s.intro) children.push(new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: s.intro, size: 20, color: '475569' })] }));
+    for (const p of s.paragraphs || []) children.push(new Paragraph({ spacing: { after: 160 }, alignment: AlignmentType.JUSTIFIED, children: [new TextRun({ text: p, size: 22 })] }));
     for (const b of s.bullets || []) children.push(new Paragraph({ bullet: { level: 0 }, children: [new TextRun({ text: b, size: 20 })] }));
     for (const t of s.tables || []) {
       if (t.title) children.push(new Paragraph({ spacing: { before: 200, after: 80 }, children: [new TextRun({ text: t.title, bold: true, size: 22 })] }));
@@ -54,7 +57,7 @@ export async function renderDocx(doc: ReportDoc): Promise<Buffer> {
   const d = new Document({
     creator: 'Klaru CRM', title: doc.title,
     styles: { default: { document: { run: { font: 'Arial' } } } },
-    sections: [{ properties: { page: { size: { orientation: PageOrientation.LANDSCAPE }, margin: { top: 800, bottom: 800, left: 800, right: 800 } } }, children }],
+    sections: [{ properties: { page: { size: { orientation: doc.portrait ? PageOrientation.PORTRAIT : PageOrientation.LANDSCAPE }, margin: { top: 800, bottom: 800, left: 800, right: 800 } } }, children }],
   });
   return Packer.toBuffer(d);
 }
@@ -62,7 +65,7 @@ export async function renderDocx(doc: ReportDoc): Promise<Buffer> {
 // ---------- PDF ----------
 export function renderPdf(doc: ReportDoc): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36, bufferPages: true });
+    const pdf = new PDFDocument({ size: 'A4', layout: doc.portrait ? 'portrait' : 'landscape', margin: 36, bufferPages: true });
     const chunks: Buffer[] = [];
     pdf.on('data', (c) => chunks.push(c));
     pdf.on('end', () => resolve(Buffer.concat(chunks)));
@@ -74,6 +77,7 @@ export function renderPdf(doc: ReportDoc): Promise<Buffer> {
 
     pdf.font('Helvetica-Bold').fontSize(18).fillColor('#0F172A').text(doc.title, left, pdf.y, { width });
     pdf.font('Helvetica').fontSize(11).fillColor('#475569').text(doc.subtitle, { width });
+    for (const m of doc.meta || []) pdf.font('Helvetica-Bold').fontSize(10).fillColor('#0F172A').text(m, { width });
     pdf.fontSize(8).fillColor('#64748B').text(`Gerado em ${doc.generatedAt}`, { width });
     pdf.moveDown(0.8);
 
@@ -82,6 +86,7 @@ export function renderPdf(doc: ReportDoc): Promise<Buffer> {
       pdf.font('Helvetica-Bold').fontSize(13).fillColor('#0F172A').text(s.heading, left, pdf.y, { width });
       pdf.moveDown(0.3);
       if (s.intro) { pdf.font('Helvetica').fontSize(9).fillColor('#475569').text(s.intro, { width }); pdf.moveDown(0.3); }
+      for (const p of s.paragraphs || []) { ensure(30); pdf.font('Helvetica').fontSize(10.5).fillColor('#0F172A').text(p, left, pdf.y, { width, align: 'justify', lineGap: 2 }); pdf.moveDown(0.6); }
       for (const b of s.bullets || []) { ensure(14); pdf.font('Helvetica').fontSize(9).fillColor('#0F172A').text(`•  ${b}`, left + 6, pdf.y, { width: width - 6 }); }
       if (s.bullets?.length) pdf.moveDown(0.3);
       for (const t of s.tables || []) {
@@ -95,8 +100,12 @@ export function renderPdf(doc: ReportDoc): Promise<Buffer> {
     const range = pdf.bufferedPageRange();
     for (let i = 0; i < range.count; i++) {
       pdf.switchToPage(range.start + i);
+      // O rodape fica abaixo da margem: sem tirar a margem, o pdfkit abria uma pagina em branco por cada uma.
+      const mb = pdf.page.margins.bottom;
+      pdf.page.margins.bottom = 0;
       pdf.font('Helvetica').fontSize(7).fillColor('#94A3B8')
         .text(`${doc.title} · página ${i + 1} de ${range.count}`, left, pdf.page.height - 24, { width, align: 'right', lineBreak: false });
+      pdf.page.margins.bottom = mb;
     }
     pdf.end();
   });
@@ -148,11 +157,12 @@ function drawTable(pdf: PDFKit.PDFDocument, t: ReportTable, left: number, width:
 export function renderXlsx(doc: ReportDoc): Promise<Buffer> {
   const sheets: XlsxSheet[] = [];
   const used = new Set<string>();
-  const summary: XlsxSheet = { name: 'Resumo', rows: [[doc.title], [doc.subtitle], [`Gerado em ${doc.generatedAt}`], []] };
+  const summary: XlsxSheet = { name: 'Resumo', rows: [[doc.title], [doc.subtitle], ...(doc.meta || []).map((m) => [m]), [`Gerado em ${doc.generatedAt}`], []] };
   sheets.push(summary);
   used.add('resumo');
   for (const s of doc.sections) {
     summary.rows.push([s.heading]);
+    for (const p of s.paragraphs || []) summary.rows.push([p]);
     for (const b of s.bullets || []) summary.rows.push([`• ${b}`]);
     summary.rows.push([]);
     for (const t of s.tables || []) {

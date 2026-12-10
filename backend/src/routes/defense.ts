@@ -381,6 +381,27 @@ const conflict = (e: any) => {
   return e;
 };
 
+// Ninguem fica com duas sessoes a mesma hora: nem como participante nem como responsavel.
+// Antes, quem ja estava na sessao de outro colega a essa hora conseguia marcar a sua, mas ficava fora dela.
+async function checkFree(req: AuthRequest, day: string, hour: number, userIds: (string | null | undefined)[], exceptId?: string) {
+  const ids = [...new Set(userIds.filter((x): x is string => !!x))];
+  if (!ids.length) return;
+  const busy = await prisma.defenseSession.findMany({
+    where: {
+      workspaceId: req.user!.workspaceId, day, hour, ...(exceptId ? { id: { not: exceptId } } : {}),
+      OR: [{ participants: { some: { userId: { in: ids } } } }, { associate: { userId: { in: ids } } }],
+    },
+    select: { participants: { select: { userId: true } }, associate: { select: { userId: true } } },
+  });
+  const taken = ids.filter((u) => busy.some((b) => b.associate?.userId === u || b.participants.some((x) => x.userId === u)));
+  if (!taken.length) return;
+  if (taken.includes(req.user!.id)) throw new AppError(`Já tens uma sessão marcada para essa hora (${hour}h). Escolhe outra hora.`, 409);
+  const names = (await prisma.user.findMany({ where: { id: { in: taken } }, select: { name: true } })).map((u) => u.name);
+  throw new AppError(`${names.join(', ')} já ${names.length === 1 ? 'tem' : 'têm'} uma sessão marcada para essa hora (${hour}h). Escolhe outra hora.`, 409);
+}
+const responsibleUser = async (associateId: string | null | undefined) =>
+  associateId ? (await prisma.financeAssociate.findUnique({ where: { id: associateId }, select: { userId: true } }))?.userId || null : null;
+
 // Qualquer pessoa do M.E.T.A. cria sessoes; so administradores editam e apagam.
 router.post('/sessions', async (req: AuthRequest, res: Response, next) => {
   try {
@@ -394,6 +415,7 @@ router.post('/sessions', async (req: AuthRequest, res: Response, next) => {
     const prev = await studentNext(workspaceId, st.studentId);
     const number = b.number !== undefined && b.number !== null && b.number !== '' ? sessionNumber(b.number) : prev.number;
     const slides = b.slidesUrl ? slidesFields(b) : !b.noSlides && prev.slidesUrl ? { slidesUrl: prev.slidesUrl, slidesName: prev.slidesName, slidesAt: new Date() } : {};
+    await checkFree(req, slot.day, slot.hour, [await responsibleUser(associateId)]);
     const created = await prisma.$transaction(async (tx) => {
       await lockSlot(tx, workspaceId, { ...slot, online });
       return tx.defenseSession.create({
@@ -428,6 +450,12 @@ router.patch('/sessions/:id', adminOnly, async (req: AuthRequest, res: Response,
     if (b.number !== undefined) data.number = sessionNumber(b.number);
     Object.assign(data, slidesFields(b));
     if (b.notes !== undefined) data.notes = text(b.notes);
+    const newResp = data.associateId !== undefined ? data.associateId : cur.associateId;
+    if (slotMoved || newResp !== cur.associateId) {
+      const parts = data.day !== cur.day || data.hour !== cur.hour
+        ? (await prisma.defenseParticipant.findMany({ where: { sessionId: cur.id }, select: { userId: true } })).map((x) => x.userId) : [];
+      await checkFree(req, data.day, data.hour, [await responsibleUser(newResp), ...parts], cur.id);
+    }
     const up = await prisma.$transaction(async (tx) => {
       if (slotMoved) await lockSlot(tx, workspaceId, { day: data.day, hour: data.hour, room: data.room, online }, cur.id);
       return tx.defenseSession.update({ where: { id: cur.id }, data, include: sessionInclude });
