@@ -135,11 +135,11 @@ export function StudentModal({ student, associates, creditName, creditValue, sha
           </div>
           <label className="flex items-center gap-2 text-sm cursor-pointer mt-2">
             <input type="checkbox" checked={vat} onChange={(e) => setVat(e.target.checked)} />
-            Paga IVA ({Math.round(vatRate * 1000) / 10}%, já incluído no valor)
+            Paga IVA ({Math.round(vatRate * 1000) / 10}% do valor, tirado da receita)
           </label>
           {vat && Number(f.totalValue) > 0 && (
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Dos {mzn(Number(f.totalValue))}, {mzn(Math.round((Number(f.totalValue) * vatRate) / (1 + vatRate) * 100) / 100)} são IVA: a receita da empresa conta só {mzn(Math.round(Number(f.totalValue) / (1 + vatRate) * 100) / 100)}. As comissões contam o valor todo.
+              IVA: {mzn(Number(f.totalValue))} × {String(vatRate).replace('.', ',')} = {mzn(Math.round(Number(f.totalValue) * vatRate * 100) / 100)}. A receita da empresa conta só {mzn(Math.round(Number(f.totalValue) * (1 - vatRate) * 100) / 100)}. As comissões contam o valor todo.
             </p>
           )}
           <label className="flex items-center gap-2 text-sm cursor-pointer mt-2">
@@ -251,7 +251,7 @@ export function SplitPreview({ student, value, rate, shares, vatRate = 0.16, ass
   const d = defensePart(student.totalValue, studentShare(student, shares), student.paidAmount, value);
   const main = value - d;
   // IVA incluido: sai da receita, mas a comissao conta o valor todo.
-  const net = student.vat ? 1 / (1 + vatRate) : 1;
+  const net = student.vat ? 1 - vatRate : 1;
   if (!associateName && !d && !student.vat) return null;
   return (
     <p className="text-xs p-2 rounded" style={{ background: 'var(--surface-2)' }}>

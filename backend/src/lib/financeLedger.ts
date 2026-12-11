@@ -63,10 +63,10 @@ export async function recalcStudentLedger(tx: Tx, studentId: string, opts: { fro
   if (!st) return;
   const settings = await tx.financeSettings.findUnique({ where: { workspaceId: st.workspaceId } });
   const rate = settings?.commissionRate ?? 0.25;
-  // IVA incluido no valor: sai da receita da empresa, mas a comissao conta o
-  // valor todo (os comissionistas nao sofrem o IVA).
+  // IVA (11/12, pedido do dono): valor x taxa (ex.: 20 000 x 0,16 = 3 200). Sai da
+  // receita da empresa, mas a comissao conta o valor todo (os comissionistas nao sofrem o IVA).
   const vatRate = st.vat ? settings?.vatRate ?? 0.16 : 0;
-  const vatOf = (v: number) => (vatRate ? round2((v * vatRate) / (1 + vatRate)) : 0);
+  const vatOf = (v: number) => (vatRate ? round2(v * vatRate) : 0);
   const entries = await tx.financeEntry.findMany({
     where: { studentId, type: 'RECEITA' },
     orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
@@ -134,4 +134,20 @@ export function openingFromSums(st: { paidAmount: number; installmentsPaid: numb
   const openingPaid = round2(st.paidAmount - linked);
   if (openingPaid < -0.01) return { ok: false as const, linked, openingPaid: 0, openingInstallments: 0 };
   return { ok: true as const, linked, openingPaid: Math.max(0, openingPaid), openingInstallments: Math.max(0, st.installmentsPaid - linkedCount) };
+}
+
+// Arranque: acerta o IVA dos estudantes que pagam IVA para a formula actual
+// (valor x taxa). Os meses com salarios ja pagos ficam como estavam.
+export async function fixVatEntries(): Promise<void> {
+  try {
+    const list = await prisma.financeStudent.findMany({ where: { vat: true }, select: { id: true, workspaceId: true } });
+    const frozenBy = new Map<string, Set<string>>();
+    for (const st of list) {
+      if (!frozenBy.has(st.workspaceId)) frozenBy.set(st.workspaceId, await closedPeriods(prisma, st.workspaceId));
+      await recalcStudentLedger(prisma, st.id, { frozen: frozenBy.get(st.workspaceId) });
+    }
+    if (list.length) console.log(`[finance] IVA recalculado para ${list.length} estudante(s)`);
+  } catch (e: any) {
+    console.error('[finance] recalculo do IVA falhou:', e?.message || e);
+  }
 }
