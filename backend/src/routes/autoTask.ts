@@ -308,7 +308,10 @@ function workLabelOf(subject: string, tipo: string, artigo: string) {
 }
 
 export async function performDeliver(workspaceId: string, userId: string, body: any, io: any): Promise<any> {
-    const { contactId, subject, typeKey, customTypeLabel, taskToCompleteId, leadId, attachmentUrl, attachmentName } = body || {};
+    const { contactId, subject, typeKey, customTypeLabel, taskToCompleteId, leadId } = body || {};
+    // Varios anexos (attachments) ou um so (attachmentUrl/attachmentName, envios antigos).
+    const files = attachmentsOf(body);
+    const attachmentUrl = files[0]?.url || null;
     let updateTaskId = body?.updateTaskId;
     console.log('[deliver] recebido', { contactId: !!contactId, subject, taskToCompleteId, updateTaskId, hasAttachment: !!attachmentUrl });
     if (!contactId) throw new AppError('contactId obrigatório', 400);
@@ -392,21 +395,22 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
     // a mensagem de texto em separado. Assim o destinatario ve o
     // documento como bloco distinto e a explicacao por baixo.
     const messages: any[] = [];
-    if (attachmentUrl) {
+    for (const [fi, f] of files.entries()) {
       const fileResult = await sendWhatsAppOut(
         workspaceId,
         phone,
         '',
         'DOCUMENT',
-        attachmentUrl,
-        attachmentName,
+        f.url,
+        f.name,
       );
       if (!fileResult.ok) {
-        throw new AppError(`Falha a enviar ficheiro: ${fileResult.error || 'desconhecido'}`, 502);
+        const sentNames = files.slice(0, fi).map((x) => x.name).join(', ');
+        throw new AppError(`Falha a enviar o ficheiro "${f.name}": ${fileResult.error || 'desconhecido'}${sentNames ? ` (já seguiram: ${sentNames})` : ''}`, 502);
       }
       const fileMsg = await prisma.message.create({
         data: {
-          content: attachmentName || 'Anexo',
+          content: f.name || 'Anexo',
           type: 'DOCUMENT',
           direction: 'OUTBOUND',
           channel: 'WHATSAPP',
@@ -415,7 +419,7 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
           contactId: contact.id,
           leadId: leadId || null,
           sentById: userId,
-          mediaUrl: attachmentUrl,
+          mediaUrl: f.url,
         },
       });
       messages.push(fileMsg);
@@ -514,7 +518,7 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
         data: {
           workspaceId, studentId: record.studentId, contactId: contact.id, sentById: userId, sentByName: who?.name || null,
           subject: subj, workType: effectiveTipo || null, workLabel: workLabelOf(subj, effectiveTipo, artigo),
-          ict: record.ict, ictReason: record.ictReason, attachmentName: attachmentName || null, scheduled: !!body?.autoRun,
+          ict: record.ict, ictReason: record.ictReason, attachmentName: files.map((f) => f.name).join(', ').slice(0, 500) || null, scheduled: !!body?.autoRun,
         },
       }).catch((e) => console.error('[deliver] falha a registar o envio no relatório', e.message));
     }
@@ -549,6 +553,24 @@ router.post('/deliver', async (req: AuthRequest, res: Response, next) => {
   } catch (e) { next(e); }
 });
 
+// Anexos do envio: lista "attachments" [{ url, name }] ou o anexo unico antigo (attachmentUrl/attachmentName).
+const MAX_ATTACHMENTS = 10;
+type Attachment = { url: string; name: string };
+function attachmentsOf(b: any): Attachment[] {
+  const raw: any[] = Array.isArray(b?.attachments) ? b.attachments
+    : b?.attachmentUrl ? [{ url: b.attachmentUrl, name: b.attachmentName }] : [];
+  if (raw.length > MAX_ATTACHMENTS) throw new AppError(`No máximo ${MAX_ATTACHMENTS} anexos por envio`, 400);
+  return raw.filter((x) => x && x.url).map((x) => {
+    const url = String(x.url);
+    if (!/^\/uploads\/[^/]+$/.test(url)) throw new AppError('Anexo inválido', 400);
+    return { url, name: String(x.name || 'Anexo').slice(0, 200) };
+  });
+}
+// Como fica no envio agendado: a lista e, para compatibilidade, o primeiro (url) e os nomes.
+function attachmentFields(files: Attachment[]) {
+  return { attachments: files, attachmentUrl: files[0]?.url || null, attachmentName: files.length ? files.map((f) => f.name).join(', ') : null };
+}
+
 // Mensagem propria (em vez da padrao): texto limpo ou null.
 function ownMessage(v: unknown): string | null {
   if (typeof v !== 'string') return null;
@@ -571,7 +593,7 @@ async function scheduleDeliver(req: AuthRequest, b: any) {
   }
   if (!b.contactId) throw new AppError('contactId obrigatório', 400);
   if (!b.subject || typeof b.subject !== 'string' || !b.subject.trim()) throw new AppError('Assunto obrigatório', 400);
-  if (b.attachmentUrl && !/^\/uploads\/[^/]+$/.test(String(b.attachmentUrl))) throw new AppError('Anexo inválido', 400);
+  const files = attachmentsOf(b);
   const contact = await prisma.contact.findFirst({ where: { id: String(b.contactId), workspaceId } });
   if (!contact) throw new AppError('Contacto não encontrado', 404);
   if (!(contact.whatsapp || contact.phone)) throw new AppError('Contacto sem número de WhatsApp', 400);
@@ -590,13 +612,13 @@ async function scheduleDeliver(req: AuthRequest, b: any) {
   const payload = {
     contactId: contact.id, subject: b.subject.trim(), typeKey: b.typeKey || null, customTypeLabel: b.customTypeLabel || null,
     taskToCompleteId: b.taskToCompleteId || null, leadId: b.leadId || null, updateTaskId: b.updateTaskId || null,
-    attachmentUrl: b.attachmentUrl || null, attachmentName: b.attachmentName || null,
+    ...attachmentFields(files),
     customMessage: ownMessage(b.customMessage),
     ...(record ? { studentId: record.studentId, ict: record.ict, ictReason: record.ictReason } : {}),
   };
   let pay: any = {};
   if (onPayment) {
-    if (!b.attachmentUrl) throw new AppError('Anexa o trabalho: é ele que segue quando o estudante pagar.', 400);
+    if (!files.length) throw new AppError('Anexa o trabalho: é ele que segue quando o estudante pagar.', 400);
     // O estudante (Financas) ligado a este contacto: o pedido pode escolher qual, se houver mais de um.
     const students = await prisma.financeStudent.findMany({
       where: { workspaceId, contactId: contact.id, ...(b.studentId ? { id: String(b.studentId) } : {}) },
@@ -689,11 +711,7 @@ router.patch('/scheduled/:id', async (req: AuthRequest, res: Response, next) => 
     if (b.customMessage !== undefined) p.customMessage = ownMessage(b.customMessage);
     const record = await deliveryRecordFields(workspaceId, d.contactId, p, true);
     if (record) Object.assign(p, record);
-    if (b.attachmentUrl !== undefined) {
-      if (b.attachmentUrl && !/^\/uploads\/[^/]+$/.test(String(b.attachmentUrl))) throw new AppError('Anexo inválido', 400);
-      p.attachmentUrl = b.attachmentUrl || null;
-      p.attachmentName = b.attachmentUrl ? (b.attachmentName || 'Anexo') : null;
-    }
+    if (b.attachments !== undefined || b.attachmentUrl !== undefined) Object.assign(p, attachmentFields(attachmentsOf(b)));
     const data: any = { payload: p };
     const toPayment = b.onPayment !== undefined ? !!b.onPayment : d.trigger === 'payment';
     if (toPayment) {
@@ -759,9 +777,9 @@ export async function runScheduledDeliveries() {
     const p: any = d.payload || {};
     const who = d.contactName || 'o contacto';
     try {
-      if (p.attachmentUrl) {
-        const file = path.join(__dirname, '../../uploads', path.basename(String(p.attachmentUrl)));
-        if (!fs.existsSync(file)) throw new Error('O ficheiro anexado já não está no servidor. Anexa-o de novo e envia.');
+      for (const f of attachmentsOf(p)) {
+        const file = path.join(__dirname, '../../uploads', path.basename(f.url));
+        if (!fs.existsSync(file)) throw new Error(`O ficheiro "${f.name}" já não está no servidor. Anexa-o de novo e envia.`);
       }
       const r = await performDeliver(d.workspaceId, d.createdById, { ...p, autoRun: true }, (global as any).io);
       if (r.conflict) throw new Error(r.conflict.message);

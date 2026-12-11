@@ -58,12 +58,13 @@ interface Props {
 type When = 'now' | 'time' | 'payment';
 type Scheduled = {
   id: string; runAt: string | null; status: string; error: string | null; trigger?: string; paymentStep?: number | null;
-  payload: { subject?: string; customMessage?: string | null; attachmentName?: string | null; attachmentUrl?: string | null; typeKey?: string | null; customTypeLabel?: string | null; taskToCompleteId?: string | null; ict?: number | null; ictReason?: string | null; studentId?: string | null };
+  payload: { subject?: string; customMessage?: string | null; attachmentName?: string | null; attachmentUrl?: string | null; attachments?: { url: string; name: string }[] | null; typeKey?: string | null; customTypeLabel?: string | null; taskToCompleteId?: string | null; ict?: number | null; ictReason?: string | null; studentId?: string | null };
   student?: { id: string; name: string; code: string; paidSince: number } | null;
 };
 type StudentLink = { id: string; code: string; name: string; paidAmount: number; totalValue: number; contactId?: string | null };
 const mzn = (n: number) => `${n.toLocaleString('pt-PT', { maximumFractionDigits: 2 })} MT`;
 // Motivo pronto para quando nao ha ICT (o ICT e para as versoes finais).
+const MAX_ATTACHMENTS = 10;
 const NO_ICT_FINAL = 'Não é a versão final do projecto nem da monografia';
 
 // "AAAA-MM-DDTHH:MM" na hora deste computador (para o campo datetime-local).
@@ -94,7 +95,9 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
   const [preview, setPreview] = useState<{ message: string; taskTitle: string } | null>(null);
   const [conflict, setConflict] = useState<ConflictTask | null>(null);
   const navigate = useNavigate();
-  const [attachment, setAttachment] = useState<{ url: string; name: string; size: number } | null>(null);
+  // Varios anexos (seguem um a um, antes da mensagem).
+  const [attachments, setAttachments] = useState<{ url: string; name: string; size: number }[]>([]);
+  const attachBody = () => ({ attachments: attachments.map((a) => ({ url: a.url, name: a.name })) });
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Agendar a entrega: o servidor envia sozinho a hora marcada (nao precisa de computador ligado).
@@ -191,7 +194,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
     if (p.typeKey) setTypeKey(p.typeKey);
     setCustomTypeLabel(p.customTypeLabel || '');
     setTaskToClose(p.taskToCompleteId || '');
-    setAttachment(p.attachmentUrl ? { url: p.attachmentUrl, name: p.attachmentName || 'Anexo', size: 0 } : null);
+    setAttachments(p.attachments?.length ? p.attachments.map((a) => ({ ...a, size: 0 })) : p.attachmentUrl ? [{ url: p.attachmentUrl, name: p.attachmentName || 'Anexo', size: 0 }] : []);
     if (x.trigger === 'payment') { setWhen('payment'); setPaymentStep(String(x.paymentStep || 4500)); }
     else { setWhen('time'); if (x.runAt) setScheduleAt(localInput(new Date(x.runAt))); }
     if (p.ict !== undefined && p.ict !== null) { setHasIct(true); setIct(String(p.ict)); setIctReason(p.ictReason || ''); setNoIctChoice(''); }
@@ -203,7 +206,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
     setOwnMsg(p.customMessage || null);
     setEditingId(x.id);
   };
-  const cancelEdit = () => { setEditingId(null); setAttachment(null); setWhen('now'); setOwnMsg(null); };
+  const cancelEdit = () => { setEditingId(null); setAttachments([]); setWhen('now'); setOwnMsg(null); };
   const retryScheduled = async (id: string) => {
     setRetrying(id);
     try {
@@ -274,7 +277,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
       if (when === 'now') { toast.error('Escolhe "Numa data" ou "Quando pagar" (para enviar já, cancela o agendado e envia)'); return; }
       const eb: any = {
         subject: subj, typeKey, customTypeLabel: isOthers ? customTypeLabel.trim() : null, taskToCompleteId: taskToClose || null,
-        attachmentUrl: attachment?.url || null, attachmentName: attachment?.name || null, onPayment,
+        ...attachBody(), onPayment,
         customMessage: customMessage() || null,
       };
       const missingE = addDeliverExtras(eb);
@@ -315,15 +318,12 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
         toast.success('Mensagem enviada e tarefa criada');
       } else {
         if (taskToClose) body.taskToCompleteId = taskToClose;
-        if (attachment) {
-          body.attachmentUrl = attachment.url;
-          body.attachmentName = attachment.name;
-        }
+        if (attachments.length) Object.assign(body, attachBody());
         const missing = addDeliverExtras(body);
         if (missing) { toast.error(missing); setSending(false); return; }
         if (onPayment) {
           if (!linked?.length || !studentId) { toast.error(`Liga ${contactName} a um estudante primeiro`); setSending(false); return; }
-          if (!attachment) { toast.error('Anexa o trabalho: é ele que segue quando o estudante pagar'); setSending(false); return; }
+          if (!attachments.length) { toast.error('Anexa o trabalho: é ele que segue quando o estudante pagar'); setSending(false); return; }
           const step = Number(paymentStep.replace(/\s/g, '').replace(',', '.'));
           if (!Number.isFinite(step) || step < 1) { toast.error('Escreve o valor do pagamento (ex.: 4500)'); setSending(false); return; }
           body.onPayment = true;
@@ -382,10 +382,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
               toast.success('Mensagem enviada e tarefa existente actualizada');
             } else {
               if (taskToClose) body.taskToCompleteId = taskToClose;
-              if (attachment) {
-                body.attachmentUrl = attachment.url;
-                body.attachmentName = attachment.name;
-              }
+              if (attachments.length) Object.assign(body, attachBody());
               addDeliverExtras(body);
               if (onPayment) { body.onPayment = true; body.studentId = studentId; body.paymentStep = Number(paymentStep.replace(/\s/g, '').replace(',', '.')); }
               else if (scheduling) body.scheduleAt = new Date(scheduleAt).toISOString();
@@ -517,51 +514,48 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
 
           {mode === 'deliver' && (
             <div>
-              <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>{onPayment ? 'Anexar o trabalho (obrigatório)' : 'Anexar ficheiro (opcional)'}</label>
+              <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>{onPayment ? 'Anexar o trabalho (obrigatório)' : 'Anexar ficheiros (opcional)'}</label>
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 className="hidden"
                 onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  if (file.size > 100 * 1024 * 1024) {
-                    toast.error('Ficheiro maior que 100 MB (limite do WhatsApp)');
-                    if (fileInputRef.current) fileInputRef.current.value = '';
-                    return;
-                  }
+                  const picked = Array.from(e.target.files || []);
+                  if (fileInputRef.current) fileInputRef.current.value = '';
+                  if (!picked.length) return;
+                  const room = MAX_ATTACHMENTS - attachments.length;
+                  if (picked.length > room) toast.error(`No máximo ${MAX_ATTACHMENTS} anexos por envio`);
                   setUploading(true);
-                  try {
-                    const fd = new FormData();
-                    fd.append('file', file);
-                    const { data } = await api.post('/files/upload', fd, {
-                      headers: { 'Content-Type': 'multipart/form-data' },
-                    });
-                    setAttachment({ url: data.url, name: data.name, size: data.size });
-                    toast.success('Ficheiro anexado');
-                  } catch (err: any) {
-                    console.error('[auto-task] upload anexo falhou', err);
-                    toast.error(err.response?.data?.message || `Erro a carregar anexo (${err.response?.status || 'sem resposta'})`);
-                  } finally {
-                    setUploading(false);
-                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  let n = 0;
+                  for (const file of picked.slice(0, Math.max(0, room))) {
+                    if (file.size > 100 * 1024 * 1024) { toast.error(`${file.name}: maior que 100 MB (limite do WhatsApp)`); continue; }
+                    try {
+                      const fd = new FormData();
+                      fd.append('file', file);
+                      const { data } = await api.post('/files/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+                      setAttachments((l) => [...l, { url: data.url, name: data.name, size: data.size }]);
+                      n++;
+                    } catch (err: any) {
+                      console.error('[auto-task] upload anexo falhou', err);
+                      toast.error(`${file.name}: ${err.response?.data?.message || `erro a carregar (${err.response?.status || 'sem resposta'})`}`);
+                    }
                   }
+                  setUploading(false);
+                  if (n) toast.success(n === 1 ? 'Ficheiro anexado' : `${n} ficheiros anexados`);
                 }}
               />
-              {attachment ? (
-                <div className="mt-1 flex items-center gap-2 p-2 rounded" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+              {attachments.map((a, i) => (
+                <div key={a.url} className="mt-1 flex items-center gap-2 p-2 rounded" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                   <Paperclip size={13} style={{ color: 'var(--primary)' }} />
-                  <span className="text-xs flex-1 truncate" style={{ color: 'var(--text-primary)' }}>{attachment.name}</span>
-                  {attachment.size > 0 && <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>{(attachment.size / 1024).toFixed(0)} KB</span>}
-                  <button
-                    onClick={() => setAttachment(null)}
-                    className="p-0.5 rounded hover:bg-red-50"
-                    title="Remover"
-                  >
+                  <span className="text-xs flex-1 truncate" style={{ color: 'var(--text-primary)' }}>{attachments.length > 1 ? `${i + 1}. ` : ''}{a.name}</span>
+                  {a.size > 0 && <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>{(a.size / 1024).toFixed(0)} KB</span>}
+                  <button onClick={() => setAttachments((l) => l.filter((x) => x.url !== a.url))} className="p-0.5 rounded hover:bg-red-50" title="Remover" aria-label={`Remover ${a.name}`}>
                     <X size={12} style={{ color: '#DC2626' }} />
                   </button>
                 </div>
-              ) : (
+              ))}
+              {attachments.length < MAX_ATTACHMENTS && (
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploading}
@@ -569,9 +563,10 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                   style={{ background: 'var(--surface-2)', color: 'var(--text-secondary)', border: '1px dashed var(--border)' }}
                 >
                   {uploading ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
-                  {uploading ? 'A carregar...' : 'Escolher ficheiro'}
+                  {uploading ? 'A carregar...' : attachments.length ? 'Juntar outro ficheiro' : 'Escolher ficheiros'}
                 </button>
               )}
+              {attachments.length > 1 && <p className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>Seguem por esta ordem, um a um, e depois a mensagem.</p>}
             </div>
           )}
 
