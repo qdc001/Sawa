@@ -4,7 +4,7 @@
 // Uso: OLLAMA_URL=http://127.0.0.1:1 DATABASE_URL=postgresql://x:y@localhost:5432/z \
 //      npx ts-node --transpile-only src/scripts/leizProAudit.ts
 
-import { runTurn, reguaTurn, reguaDue, checkImprovised, fuStageOf, INITIAL_STATE, type LeizProState } from '../lib/leizpro/engine';
+import { runTurn, reguaTurn, reguaDue, checkImprovised, fuStageOf, singularFalta, INITIAL_STATE, type LeizProState } from '../lib/leizpro/engine';
 import { proposeSlots } from '../lib/leizpro/schedule';
 import { understand, recommendPackage } from '../lib/leizpro/understand';
 import { splitForTemplate } from '../lib/metaCloud';
@@ -469,6 +469,12 @@ async function main() {
       const s3 = splitForTemplate('Júlia, se agora não for o momento, diz-me.', 'Ju');
       ok(s3[0] === 'Júlia!', 'modelo da Meta: "Júlia, ..." usa Júlia (nao o perfil Ju)', s3.join(' | '));
     }
+  }
+  {
+    // Ponto da situacao dos convites (10/12): "Faltam 1" -> "Falta só 1".
+    ok(singularFalta('Faltam 1 para ganhares os 7 dias.') === 'Falta só 1 para ganhares os 7 dias.', 'ponto da situacao: "Faltam 1" fica no singular');
+    ok(singularFalta('Faltam 3 para ganhares os 7 dias.') === 'Faltam 3 para ganhares os 7 dias.', 'ponto da situacao: "Faltam 3" fica igual');
+    ok(singularFalta('Faltam 10 colegas.') === 'Faltam 10 colegas.', 'ponto da situacao: "Faltam 10" fica igual');
   }
 
   console.log(`\n==== ${total} verificacoes · ${fails} falhas`);

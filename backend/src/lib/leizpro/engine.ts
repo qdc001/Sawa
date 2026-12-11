@@ -3018,7 +3018,11 @@ export { LEIZPRO_MODEL, AVAILABLE_SUBJECTS };
 // (premios e ponto da situacao), com os textos do painel.
 export async function referralMessage(workspaceId: string, key: TemplateKey, name: string | null, v: Record<string, string>): Promise<string[]> {
   CUR = await loadTexts(workspaceId);
-  return fill(CUR[key], { ...INITIAL_STATE, name }, v);
+  return fill(CUR[key], { ...INITIAL_STATE, name }, v).map(singularFalta);
+}
+// "Faltam 1 para..." (10/12): com 1 em falta o verbo fica no singular.
+export function singularFalta(p: string): string {
+  return p.replace(/\b([Ff])altam 1\b(?!\d)/g, (_m, f) => `${f}alta só 1`);
 }
 
 // Texto a decidir no WhatsApp (a resposta por aprovar, ou o rascunho da passagem).
