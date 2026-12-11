@@ -68,6 +68,7 @@ import { runAppointmentReminders } from './lib/appointmentReminders';
 import { runReactivationJob, runPostConsultFollowupJob } from './lib/aiProactiveJobs';
 import knowledgeRoutes from './routes/knowledge';
 import { normalizeAssigneeCodes } from './lib/propagateAssignee';
+import { fixOpenTaskOwners } from './lib/taskOwner';
 import patientProfileRoutes from './routes/patientProfile';
 
 const app = express();
@@ -229,6 +230,7 @@ httpServer.listen(PORT, async () => {
   console.log(`Server running on port ${PORT}`);
   console.log(`Environment: ${process.env.NODE_ENV}`);
   normalizeAssigneeCodes().catch(() => {});
+  fixOpenTaskOwners().catch(() => {});
 
   // Validação de config do WhatsApp/Evolution no arranque. Sem isto, um
   // EVOLUTION_API_URL mal formado ou PUBLIC_API_URL em falta só aparecia

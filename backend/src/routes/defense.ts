@@ -32,7 +32,7 @@ export type DefenseCfg = {
   // Horarios trancados: nesses dias da semana e horas nao se marcam sessoes (ex.: almoco, sessao media).
   blocks: TimeBlock[];
 };
-export type TimeBlock = { days: number[]; from: number; to: number; label: string };
+export type TimeBlock = { days: number[]; from: number; to: number; label: string; presenters?: string[]; start?: string | null };
 export type PersonRule = { minChoices: number | null; from: number | null; to: number | null };
 export type GateRule = { daysBefore: number; time: string | null };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -253,13 +253,18 @@ router.put('/config', adminOnly, async (req: AuthRequest, res: Response, next) =
     } else cfg.onlineRooms = cur.onlineRooms.filter((r) => r <= roomCount);
     if (b.blocks !== undefined) {
       if (!Array.isArray(b.blocks) || b.blocks.length > 30) throw new AppError('Horários trancados inválidos', 400);
+      const wsUsers = new Set((await prisma.user.findMany({ where: { workspaceId: req.user!.workspaceId }, select: { id: true } })).map((u) => u.id));
       cfg.blocks = b.blocks.map((x: any, i: number) => {
         const days = [...new Set<number>((Array.isArray(x?.days) ? x.days : []).map(Number).filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
         const from = Number(x?.from), to = Number(x?.to);
         const label = typeof x?.label === 'string' ? x.label.trim().slice(0, 40) : '';
         if (!days.length) throw new AppError(`Horário trancado ${i + 1}${label ? ` (${label})` : ''}: escolhe pelo menos um dia`, 400);
         if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > 24 || to <= from) throw new AppError(`Horário trancado ${i + 1}${label ? ` (${label})` : ''}: o fim tem de ser depois do início`, 400);
-        return { days, from, to, label };
+        // Apresentacao rotativa (opcional): quem apresenta, por ordem, a partir de start.
+        const presenters = (Array.isArray(x?.presenters) ? x.presenters : []).map(String).filter((id: string) => wsUsers.has(id)).slice(0, 50);
+        const start = typeof x?.start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.start) ? x.start : null;
+        if (presenters.length && !start) throw new AppError(`Horário trancado ${i + 1}${label ? ` (${label})` : ''}: escolhe a data da primeira apresentação`, 400);
+        return presenters.length ? { days, from, to, label, presenters, start } : { days, from, to, label };
       });
     }
     if (b.roomNames !== undefined) {

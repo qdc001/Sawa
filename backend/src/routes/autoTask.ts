@@ -19,6 +19,7 @@ import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import prisma from '../lib/prisma';
 import { deliveryTaskType, isMetaWorkspace } from '../lib/metaTasks';
+import { taskOwnerFor } from '../lib/taskOwner';
 import { sendWhatsAppOut } from '../lib/whatsappSend';
 import {
   getEffectiveConfig,
@@ -190,7 +191,7 @@ router.post('/announce', async (req: AuthRequest, res: Response, next) => {
     const dateDDMM = formatDDMM(parsedDate);
     const subjectMeta = lookupSubject(config, subj);
 
-    const messageContent = renderTemplate(config.announceTemplate, {
+    const messageContent = ownMessage(req.body?.customMessage) || renderTemplate(config.announceTemplate, {
       nome: contactName,
       assunto: subj,
       tipo: effectiveTipo,
@@ -255,7 +256,7 @@ router.post('/announce', async (req: AuthRequest, res: Response, next) => {
           dueAt: parsedDate,
           contactId: contact.id,
           leadId: leadId || null,
-          assignedToId: req.user!.id,
+          assignedToId: await taskOwnerFor(req.user!.workspaceId, contact.id, req.user!.id),
         },
       });
       console.log('[announce] tarefa criada', task.id);
@@ -367,7 +368,8 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
     const subj = subject.trim();
     const subjectMeta = lookupSubject(config, subj);
 
-    const messageContent = renderTemplate(config.deliverTemplate, {
+    // Mensagem propria escrita por quem envia (em vez da mensagem padrao).
+    const messageContent = ownMessage(body?.customMessage) || renderTemplate(config.deliverTemplate, {
       nome: contactName,
       assunto: subj,
       tipo: effectiveTipo,
@@ -498,7 +500,7 @@ export async function performDeliver(workspaceId: string, userId: string, body: 
           dueAt: followupDue,
           contactId: contact.id,
           leadId: leadId || null,
-          assignedToId: userId,
+          assignedToId: await taskOwnerFor(workspaceId, contact.id, userId),
           parentTaskId: closedTask?.id || null,
         },
       });
@@ -547,6 +549,13 @@ router.post('/deliver', async (req: AuthRequest, res: Response, next) => {
   } catch (e) { next(e); }
 });
 
+// Mensagem propria (em vez da padrao): texto limpo ou null.
+function ownMessage(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(/\r\n/g, '\n').trim();
+  return t ? t.slice(0, 4000) : null;
+}
+
 // ---------- Entregas agendadas ----------
 const MAX_SCHEDULE_DAYS = 60;
 
@@ -582,6 +591,7 @@ async function scheduleDeliver(req: AuthRequest, b: any) {
     contactId: contact.id, subject: b.subject.trim(), typeKey: b.typeKey || null, customTypeLabel: b.customTypeLabel || null,
     taskToCompleteId: b.taskToCompleteId || null, leadId: b.leadId || null, updateTaskId: b.updateTaskId || null,
     attachmentUrl: b.attachmentUrl || null, attachmentName: b.attachmentName || null,
+    customMessage: ownMessage(b.customMessage),
     ...(record ? { studentId: record.studentId, ict: record.ict, ictReason: record.ictReason } : {}),
   };
   let pay: any = {};
@@ -676,6 +686,7 @@ router.patch('/scheduled/:id', async (req: AuthRequest, res: Response, next) => 
     if (b.ict !== undefined) p.ict = b.ict;
     if (b.ictReason !== undefined) p.ictReason = b.ictReason;
     if (b.studentId !== undefined) p.studentId = b.studentId || null;
+    if (b.customMessage !== undefined) p.customMessage = ownMessage(b.customMessage);
     const record = await deliveryRecordFields(workspaceId, d.contactId, p, true);
     if (record) Object.assign(p, record);
     if (b.attachmentUrl !== undefined) {

@@ -13,7 +13,7 @@ import { planStudentLinks } from '../lib/financeLink';
 import { closedPeriods, defenseShares, normalizeTier, openingFor, openingFromSums, PACKAGE_TIERS, recalcStudentLedger } from '../lib/financeLedger';
 import {
   adminOnly, assertPhase, getSettings, metaOnly, optDate, parseDate, Phase, phaseId, phaseLabel, phaseList,
-  scopeStudents, studentDto, text,
+  myAssociateId, scopeStudents, studentDto, text,
 } from '../lib/financeCommon';
 import workRoutes, { recordPhaseMove, syncCompletion } from './financeWork';
 import payInfoRoutes from './financePayInfo';
@@ -395,6 +395,30 @@ router.get('/contact-students', async (req: AuthRequest, res: Response, next) =>
   } catch (e) { next(e); }
 });
 
+// Lancamentos dos estudantes de quem pede (associado: so os seus; so leitura).
+// A comissao so aparece quando e deste associado.
+router.get('/my-entries', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const scope = await scopeStudents(req);
+    const students = await prisma.financeStudent.findMany({ where: scope, select: { id: true, code: true, name: true } });
+    if (!students.length) return res.json([]);
+    const byId = new Map(students.map((s) => [s.id, s]));
+    const mine = await myAssociateId(req);
+    const rows = await prisma.financeEntry.findMany({
+      where: { workspaceId: req.user!.workspaceId, studentId: { in: students.map((s) => s.id) } },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      take: 2000,
+    });
+    res.json(rows.map((e) => ({
+      id: e.id, date: e.date, period: e.period, description: e.description, type: e.type, category: e.category,
+      revenue: e.revenue, expense: e.expense, vatAmount: e.vatAmount, paymentMethod: e.paymentMethod,
+      student: byId.get(e.studentId!) || null,
+      commission: mine && e.associateId === mine ? e.commission : null,
+      defenseCommission: mine && e.defenseAssociateId === mine ? e.defenseCommission : null,
+    })));
+  } catch (e) { next(e); }
+});
+
 // Ligar um contacto do WhatsApp a um estudante (o associado so liga os seus; o administrador qualquer um).
 router.post('/students/:id/link-contact', async (req: AuthRequest, res: Response, next) => {
   try {
@@ -402,6 +426,13 @@ router.post('/students/:id/link-contact', async (req: AuthRequest, res: Response
     if (!st) throw new AppError('Estudante não encontrado', 404);
     const c = await prisma.contact.findFirst({ where: { id: String(req.body?.contactId || ''), workspaceId: req.user!.workspaceId }, select: { id: true, whatsapp: true, phone: true } });
     if (!c) throw new AppError('Contacto não encontrado', 404);
+    // replace: mudar o estudante deste contacto (o que estava ligado fica sem contacto).
+    if (req.body?.replace) {
+      await prisma.financeStudent.updateMany({
+        where: { ...(await scopeStudents(req)), contactId: c.id, id: { not: st.id } },
+        data: { contactId: null },
+      });
+    }
     const up = await prisma.financeStudent.update({
       where: { id: st.id },
       data: { contactId: c.id, ...(!st.whatsapp && (c.whatsapp || c.phone) ? { whatsapp: c.whatsapp || c.phone } : {}) },

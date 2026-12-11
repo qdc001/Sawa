@@ -3,6 +3,7 @@ import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { triggerAutomations } from '../lib/automationEngine';
 import { propagateAssignee } from '../lib/propagateAssignee';
+import { taskOwnerFor } from '../lib/taskOwner';
 import prisma from '../lib/prisma';
 const router = Router();
 
@@ -177,7 +178,8 @@ router.post('/', async (req: AuthRequest, res: Response, next) => {
         contactId: finalContactId,
         recurrence: recurrence || null,
         parentTaskId: parentTaskId || null,
-        assignedToId: assignedToId || req.user!.id,
+        // Sem responsavel escolhido: fica com o responsavel do contacto (nao com quem a criou).
+        assignedToId: assignedToId || (parentTaskId ? req.user!.id : await taskOwnerFor(req.user!.workspaceId, finalContactId, req.user!.id)),
         tags: Array.isArray(tags) && tags.length
           ? { create: tags.map((tagId: string) => ({ tagId })) }
           : undefined,

@@ -58,7 +58,7 @@ interface Props {
 type When = 'now' | 'time' | 'payment';
 type Scheduled = {
   id: string; runAt: string | null; status: string; error: string | null; trigger?: string; paymentStep?: number | null;
-  payload: { subject?: string; attachmentName?: string | null; attachmentUrl?: string | null; typeKey?: string | null; customTypeLabel?: string | null; taskToCompleteId?: string | null; ict?: number | null; ictReason?: string | null; studentId?: string | null };
+  payload: { subject?: string; customMessage?: string | null; attachmentName?: string | null; attachmentUrl?: string | null; typeKey?: string | null; customTypeLabel?: string | null; taskToCompleteId?: string | null; ict?: number | null; ictReason?: string | null; studentId?: string | null };
   student?: { id: string; name: string; code: string; paidSince: number } | null;
 };
 type StudentLink = { id: string; code: string; name: string; paidAmount: number; totalValue: number; contactId?: string | null };
@@ -111,6 +111,11 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
   const [allStudents, setAllStudents] = useState<StudentLink[] | null>(null);
   const [studentQ, setStudentQ] = useState('');
   const [linking, setLinking] = useState(false);
+  // Mudar o estudante ligado a este contacto (abre a procura outra vez).
+  const [changingStudent, setChangingStudent] = useState(false);
+  // Mensagem propria em vez da padrao (null = usa a padrao).
+  const [ownMsg, setOwnMsg] = useState<string | null>(null);
+  const customMessage = () => (ownMsg !== null && ownMsg.trim() ? ownMsg.trim() : undefined);
   const loadLinked = () => {
     setLinked(null);
     api.get<StudentLink[]>('/finance/contact-students', { params: { contactId } })
@@ -121,9 +126,9 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
   const needStudent = meta && mode === 'deliver';
   useEffect(() => { if (needStudent && linked === null) loadLinked(); }, [needStudent]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!needStudent || !linked || linked.length || allStudents) return;
+    if (!needStudent || !linked || (linked.length && !changingStudent) || allStudents) return;
     api.get<StudentLink[]>('/finance/students').then(({ data }) => setAllStudents(data)).catch(() => setAllStudents([]));
-  }, [needStudent, linked, allStudents]);
+  }, [needStudent, linked, allStudents, changingStudent]);
   // ICT (Indice de Conformidade do Trabalho, 0-100): opcional; com ICT escreve-se porque, sem ICT o motivo de nao haver.
   const [hasIct, setHasIct] = useState<boolean | null>(null);
   const [ict, setIct] = useState('');
@@ -155,8 +160,10 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
     if (st.contactId && st.contactId !== contactId && !confirm(`${st.code} · ${st.name} já está ligado a outro contacto. Ligar a ${contactName} em vez disso?`)) return;
     setLinking(true);
     try {
-      await api.post(`/finance/students/${st.id}/link-contact`, { contactId });
+      await api.post(`/finance/students/${st.id}/link-contact`, { contactId, replace: changingStudent });
       toast.success(`${contactName} ligado ao estudante ${st.code} · ${st.name}`);
+      setChangingStudent(false);
+      setStudentId(st.id);
       loadLinked();
     } catch (e: any) { toast.error(e.response?.data?.message || 'Não foi possível ligar'); } finally { setLinking(false); }
   };
@@ -193,9 +200,10 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
       if (p.ictReason === NO_ICT_FINAL) { setNoIctChoice('final'); setIctReason(''); } else { setNoIctChoice('other'); setIctReason(p.ictReason); }
     } else { setHasIct(null); setIct(''); setIctReason(''); setNoIctChoice(''); }
     if (p.studentId) setStudentId(p.studentId);
+    setOwnMsg(p.customMessage || null);
     setEditingId(x.id);
   };
-  const cancelEdit = () => { setEditingId(null); setAttachment(null); setWhen('now'); };
+  const cancelEdit = () => { setEditingId(null); setAttachment(null); setWhen('now'); setOwnMsg(null); };
   const retryScheduled = async (id: string) => {
     setRetrying(id);
     try {
@@ -267,6 +275,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
       const eb: any = {
         subject: subj, typeKey, customTypeLabel: isOthers ? customTypeLabel.trim() : null, taskToCompleteId: taskToClose || null,
         attachmentUrl: attachment?.url || null, attachmentName: attachment?.name || null, onPayment,
+        customMessage: customMessage() || null,
       };
       const missingE = addDeliverExtras(eb);
       if (missingE) { toast.error(missingE); return; }
@@ -298,6 +307,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
         typeKey,
         customTypeLabel: isOthers ? customTypeLabel.trim() : undefined,
         leadId: leadId || undefined,
+        customMessage: customMessage(),
       };
       if (mode === 'announce') {
         body.dueDate = dueDate;
@@ -364,6 +374,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
               customTypeLabel: isOthers ? customTypeLabel.trim() : undefined,
               leadId: leadId || undefined,
               updateTaskId: t.id,
+              customMessage: customMessage(),
             };
             if (mode === 'announce') {
               body.dueDate = dueDate;
@@ -568,9 +579,11 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                 <div className="rounded p-2 text-xs" style={{ background: 'var(--surface)', border: `1px solid ${linked?.length ? '#059669' : '#D97706'}` }}>
                   {linked === null ? (
                     <span className="flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}><Loader2 size={12} className="animate-spin" /> A verificar o estudante ligado a {contactName}...</span>
-                  ) : linked.length ? (
+                  ) : linked.length && !changingStudent ? (
                     <div className="space-y-1">
-                      <div className="flex items-center gap-1.5" style={{ color: '#065F46' }}><CheckCircle2 size={13} /> Ligado ao estudante:</div>
+                      <div className="flex items-center gap-1.5" style={{ color: '#065F46' }}><CheckCircle2 size={13} /> <span className="flex-1">Ligado ao estudante:</span>
+                        <button className="underline" style={{ color: 'var(--primary)' }} onClick={() => { setChangingStudent(true); setStudentQ(''); }}>Mudar estudante</button>
+                      </div>
                       {linked.length === 1 ? (
                         <div><b>{linked[0].code} · {linked[0].name}</b> <span style={{ color: 'var(--text-muted)' }}>· pago {mzn(linked[0].paidAmount)} de {mzn(linked[0].totalValue)}</span></div>
                       ) : (
@@ -581,10 +594,17 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                     </div>
                   ) : (
                     <div className="space-y-1.5">
+                      {changingStudent ? (
+                        <div className="flex items-start gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="flex-1">Escolhe o estudante certo para <b>{contactName}</b>. O que estava ligado deixa de estar ligado a este contacto.</span>
+                          <button className="underline" style={{ color: 'var(--text-muted)' }} onClick={() => setChangingStudent(false)}>Cancelar</button>
+                        </div>
+                      ) : (
                       <div className="flex items-start gap-1.5" style={{ color: '#92400E' }}>
                         <AlertTriangle size={13} style={{ marginTop: 1, flexShrink: 0 }} />
                         <span><b>{contactName}</b> não está ligado a nenhum estudante. Para enviar o trabalho, liga-o agora ao estudante (fica gravado na ficha dele). Assim o envio e o ICT ficam no relatório do estudante.</span>
                       </div>
+                      )}
                       <input className="input-base w-full" placeholder="Procurar estudante por nome ou ID" value={studentQ} onChange={(e) => setStudentQ(e.target.value)} />
                       <div className="rounded" style={{ border: '1px solid var(--border)', maxHeight: 150, overflowY: 'auto' }}>
                         {allStudents === null ? <p className="p-2" style={{ color: 'var(--text-muted)' }}>A carregar estudantes...</p> : (() => {
@@ -594,7 +614,7 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
                           if (!list.length) return <p className="p-2" style={{ color: 'var(--text-muted)' }}>{term ? 'Nenhum estudante encontrado.' : 'Escreve o nome ou o ID do estudante.'}</p>;
                           return list.map((x) => (
                             <button key={x.id} disabled={linking} className="w-full text-left px-2 py-1.5 hover:bg-slate-100 flex items-center gap-2" onClick={() => linkStudent(x)}>
-                              <span className="flex-1">{x.code} · {x.name}{x.contactId ? <span style={{ color: 'var(--text-muted)' }}> (ligado a outro contacto)</span> : null}</span>
+                              <span className="flex-1">{x.code} · {x.name}{x.contactId === contactId ? <span style={{ color: 'var(--text-muted)' }}> (ligado agora)</span> : x.contactId ? <span style={{ color: 'var(--text-muted)' }}> (ligado a outro contacto)</span> : null}</span>
                               <span style={{ color: 'var(--primary)' }}>Ligar</span>
                             </button>
                           ));
@@ -700,8 +720,21 @@ export default function AutoTaskModal({ contactId, contactName, leadId, onClose,
           {/* Preview */}
           {preview ? (
             <div className="rounded-lg p-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-              <p className="text-[10px] uppercase font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>Mensagem a enviar</p>
-              <p className="text-sm whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>{preview.message}</p>
+              <div className="flex items-center gap-2 mb-1.5">
+                <p className="text-[10px] uppercase font-semibold flex-1" style={{ color: 'var(--text-muted)' }}>Mensagem a enviar{ownMsg !== null ? ' (a tua)' : ''}</p>
+                {ownMsg === null
+                  ? <button className="text-[11px] underline" style={{ color: 'var(--primary)' }} onClick={() => setOwnMsg(preview.message)}>Escrever a minha mensagem</button>
+                  : <button className="text-[11px] underline" style={{ color: 'var(--text-muted)' }} onClick={() => setOwnMsg(null)}>Usar a mensagem padrão</button>}
+              </div>
+              {ownMsg === null ? (
+                <p className="text-sm whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>{preview.message}</p>
+              ) : (
+                <>
+                  <textarea className="input-base w-full text-sm" rows={6} maxLength={4000} value={ownMsg} onChange={(e) => setOwnMsg(e.target.value)} aria-label="A tua mensagem" autoFocus
+                    onFocus={(e) => { const n = e.currentTarget.value.length; e.currentTarget.setSelectionRange(n, n); }} />
+                  {!ownMsg.trim() && <p className="text-[10px] mt-0.5" style={{ color: '#92400E' }}>Vazia: segue a mensagem padrão.</p>}
+                </>
+              )}
               <p className="text-[10px] uppercase font-semibold mt-3 mb-1" style={{ color: 'var(--text-muted)' }}>Tarefa</p>
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                 {mode === 'announce'

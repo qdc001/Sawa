@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { CalendarClock, Check, ChevronLeft, ChevronRight, FileText, Globe, Loader2, Lock, LogIn, LogOut, MessageSquare, Paperclip, Plus, Settings, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronLeft, ChevronRight, FileText, Globe, Loader2, Lock, LogIn, LogOut, MessageSquare, Paperclip, Plus, Settings, Trash2, X } from 'lucide-react';
 import api from '../lib/api';
 import { useAuthStore } from '../store';
 import { getSocket } from '../lib/socket';
 import { isMetaWorkspace } from '../lib/useFinanceAccess';
 import ChatPreviewModal from '../components/ChatPreviewModal';
 import { addDays, errMsg, Field, maputoToday, Modal, mondayOf } from '../components/finance/shared';
-import { balanceBlock, blockAt, DaySchedule, DefenseConfig, DefenseSession, isOnlineRoom, PersonRule, TimeBlock, hourLabel, hoursFor, roomLabel, sessionTitle, shortDay, weekdayName, WEEKDAYS } from '../components/defense/types';
+import { balanceBlock, blockAt, nextBlockDays, presenterAt, DaySchedule, DefenseConfig, DefenseSession, isOnlineRoom, PersonRule, TimeBlock, hourLabel, hoursFor, roomLabel, sessionTitle, shortDay, weekdayName, WEEKDAYS } from '../components/defense/types';
 import SessionDetail from '../components/defense/SessionDetail';
 import { openSlides, SLIDES_ACCEPT, uploadSlides } from '../components/defense/slides';
 
@@ -242,6 +242,83 @@ const MAX_ROOMS = 20;
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const HOURS_24 = Array.from({ length: 25 }, (_, i) => i);
 
+// Proximas apresentacoes de cada horario trancado com apresentacao rotativa.
+function PresenterCalendar({ cfg, myId }: { cfg: DefenseConfig; myId?: string }) {
+  const rot = cfg.blocks.filter((b) => b.presenters?.length && b.start);
+  if (!rot.length) return null;
+  const today = maputoToday();
+  const name = (id: string | null) => (id ? cfg.users.find((u) => u.id === id)?.name || '—' : '—');
+  return (
+    <div className="card p-3 space-y-2">
+      {rot.map((b, i) => {
+        const from = b.start! > today ? b.start! : today;
+        const next = nextBlockDays(b, from, 6);
+        return (
+          <div key={i}>
+            <h3 className="text-sm font-semibold flex items-center gap-1.5"><CalendarClock size={14} /> {b.label || 'Horário trancado'} · quem apresenta</h3>
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {next.map((d, j) => {
+                const who = presenterAt(b, d);
+                return (
+                  <span key={d} className="text-xs px-2 py-1 rounded" style={{ background: j === 0 ? 'var(--primary-light)' : 'var(--surface-2)', border: `1px solid ${who === myId ? 'var(--primary)' : 'var(--border)'}` }}>
+                    {weekdayName(d)} {shortDay(d)} · {String(b.from).padStart(2, '0')}h: <b>{name(who)}</b>{who === myId ? ' (tu)' : ''}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Lista de quem apresenta neste horario trancado, por ordem, e o dia da primeira apresentacao.
+function RotationEditor({ block, users, onChange }: { block: TimeBlock; users: { id: string; name: string }[]; onChange: (p: Partial<TimeBlock>) => void }) {
+  const list = block.presenters || [];
+  const name = (id: string) => users.find((u) => u.id === id)?.name || '—';
+  const move = (i: number, dir: -1 | 1) => {
+    const l = [...list]; const j = i + dir;
+    if (j < 0 || j >= l.length) return;
+    [l[i], l[j]] = [l[j], l[i]];
+    onChange({ presenters: l });
+  };
+  const add = (id: string) => {
+    if (!id || list.includes(id)) return;
+    const patch: Partial<TimeBlock> = { presenters: [...list, id] };
+    if (!block.start) patch.start = nextBlockDays(block, maputoToday(), 1)[0] || maputoToday();
+    onChange(patch);
+  };
+  return (
+    <div className="text-xs space-y-1 pt-1" style={{ borderTop: '1px dashed var(--border)' }}>
+      <p style={{ color: 'var(--text-secondary)' }}>
+        Apresentação rotativa (opcional): quem apresenta, por ordem. Cada dia deste horário passa para o seguinte da lista e, no fim, volta ao primeiro.
+      </p>
+      {list.map((id, i) => (
+        <div key={id} className="flex items-center gap-2">
+          <span style={{ width: 18, color: 'var(--text-muted)' }}>{i + 1}.</span>
+          <span className="flex-1">{name(id)}</span>
+          <button onClick={() => move(i, -1)} disabled={i === 0} aria-label="Subir"><ArrowUp size={12} /></button>
+          <button onClick={() => move(i, 1)} disabled={i === list.length - 1} aria-label="Descer"><ArrowDown size={12} /></button>
+          <button onClick={() => onChange({ presenters: list.filter((x) => x !== id) })} aria-label={`Tirar ${name(id)}`} style={{ color: '#EF4444' }}><X size={12} /></button>
+        </div>
+      ))}
+      <div className="flex items-center gap-2 flex-wrap">
+        <select className="input-base" style={{ width: 'auto', padding: '3px 8px' }} value="" onChange={(e) => add(e.target.value)} aria-label="Juntar quem apresenta">
+          <option value="">+ Juntar quem apresenta</option>
+          {users.filter((u) => !list.includes(u.id)).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
+        {list.length > 0 && (
+          <label className="flex items-center gap-1.5">
+            Primeira apresentação ({name(list[0])}) a
+            <input type="date" className="input-base" style={{ width: 'auto', padding: '3px 8px' }} value={block.start || ''} onChange={(e) => onChange({ start: e.target.value || null })} />
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function SettingsBox({ cfg, onSaved }: { cfg: DefenseConfig; onSaved: () => void }) {
   const [rooms, setRooms] = useState(cfg.rooms);
   const [max, setMax] = useState(cfg.maxPerSession);
@@ -385,6 +462,7 @@ function SettingsBox({ cfg, onSaved }: { cfg: DefenseConfig; onSaved: () => void
                 <button className="underline" style={{ color: 'var(--primary)' }} onClick={() => setBlock(i, { days: [1, 2, 3, 4, 5] })}>Segunda a sexta</button>
                 {b.to <= b.from && <span style={{ color: '#DC2626' }}>o fim tem de ser depois do início</span>}
               </div>
+              <RotationEditor block={b} users={cfg.users} onChange={(patch) => setBlock(i, patch)} />
             </div>
           ))}
           <button className="btn btn-outline" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => setBlocks((l) => [...l, { days: [1, 2, 3, 4, 5], from: 12, to: 13, label: '' }])}>
@@ -594,6 +672,8 @@ export default function DefensePage() {
         )}
       </div>
 
+      {cfg && <PresenterCalendar cfg={cfg} myId={user?.id} />}
+
       {!cfg || !sessions ? <div className="flex justify-center py-10"><Loader2 size={20} className="animate-spin" /></div> : (
         Array.from({ length: cfg.rooms }, (_, i) => i + 1).map((room) => (
           <div key={room} className="card p-3 overflow-x-auto">
@@ -622,10 +702,13 @@ export default function DefensePage() {
                       const past = d < today;
                       const blk = blockAt(cfg, d, h);
                       if (blk && !list.length) {
+                        const who = presenterAt(blk, d);
+                        const whoName = who ? cfg.users.find((u) => u.id === who)?.name || '—' : null;
                         return (
-                          <td key={d} className="text-[10px] text-center" title={`Horário trancado${blk.label ? `: ${blk.label}` : ''}`}
+                          <td key={d} className="text-[10px] text-center" title={`Horário trancado${blk.label ? `: ${blk.label}` : ''}${whoName ? ` · apresenta ${whoName}` : ''}`}
                             style={{ background: 'repeating-linear-gradient(45deg, var(--surface-3), var(--surface-3) 4px, var(--surface-2) 4px, var(--surface-2) 8px)', borderRadius: 4, height: 34, color: 'var(--text-muted)' }}>
                             <span className="inline-flex items-center gap-1"><Lock size={10} /> {blk.label || 'Trancado'}</span>
+                            {whoName && <div className="font-semibold" style={{ color: who === user?.id ? 'var(--primary)' : 'var(--text-primary)' }}>Apresenta: {whoName}</div>}
                           </td>
                         );
                       }

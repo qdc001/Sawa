@@ -31,11 +31,33 @@ export type DefenseConfig = {
   // Horarios trancados (dias da semana 0 = domingo; horas de/ate): nao se marcam sessoes.
   blocks: TimeBlock[];
 };
-export type TimeBlock = { days: number[]; from: number; to: number; label: string };
+// presenters: quem apresenta, por ordem (roda a cada dia do horario a partir de start).
+export type TimeBlock = { days: number[]; from: number; to: number; label: string; presenters?: string[]; start?: string | null };
 export const isOnlineRoom = (cfg: { onlineRooms?: number[] }, room: number) => !!cfg.onlineRooms?.includes(room);
 export function blockAt(cfg: { blocks?: TimeBlock[] }, day: string, hour: number): TimeBlock | undefined {
   const d = new Date(`${day}T00:00:00.000Z`).getUTCDay();
   return (cfg.blocks || []).find((b) => b.days.includes(d) && hour >= b.from && hour < b.to);
+}
+// Apresentacao rotativa num horario trancado (ex.: sessao META a quinta): cada dia deste
+// horario, a contar de "start", passa para o seguinte da lista, por ordem.
+export function presenterAt(b: { days: number[]; presenters?: string[]; start?: string | null }, day: string): string | null {
+  const list = b.presenters || [];
+  if (!list.length || !b.start || !/^\d{4}-\d{2}-\d{2}$/.test(b.start)) return null;
+  const DAY = 86_400_000;
+  const s = Date.parse(`${b.start}T00:00:00.000Z`), t = Date.parse(`${day}T00:00:00.000Z`);
+  let occ = 0;
+  if (t >= s) { for (let x = s; x < t; x += DAY) if (b.days.includes(new Date(x).getUTCDay())) occ++; }
+  else { for (let x = t; x < s; x += DAY) if (b.days.includes(new Date(x).getUTCDay())) occ--; }
+  return list[((occ % list.length) + list.length) % list.length];
+}
+// Proximos dias deste horario a partir de "from" (inclusive).
+export function nextBlockDays(b: { days: number[] }, from: string, count: number): string[] {
+  const out: string[] = [];
+  if (!b.days.length) return out;
+  for (let x = Date.parse(`${from}T00:00:00.000Z`); out.length < count; x += 86_400_000) {
+    if (b.days.includes(new Date(x).getUTCDay())) out.push(new Date(x).toISOString().slice(0, 10));
+  }
+  return out;
 }
 export type PersonRule = { minChoices: number | null; from: number | null; to: number | null };
 export const canAtHour = (r: { from: number | null; to: number | null } | undefined, hour: number) =>
