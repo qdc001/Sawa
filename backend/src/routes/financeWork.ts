@@ -612,6 +612,46 @@ router.get('/deliveries', async (req: AuthRequest, res: Response, next) => {
   } catch (e) { next(e); }
 });
 
+// GET /api/finance/work/scheduled -> trabalhos agendados para enviar (por enviar e falhados nos ultimos 7 dias).
+// Administrador ve todos; os outros, os que agendaram e os dos seus estudantes.
+router.get('/scheduled', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const workspaceId = req.user!.workspaceId;
+    const list = await prisma.scheduledDelivery.findMany({
+      where: { workspaceId, OR: [{ status: { in: ['PENDING', 'RUNNING'] } }, { status: 'FAILED', updatedAt: { gte: new Date(Date.now() - 7 * 86400_000) } }] },
+      orderBy: [{ runAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+      take: 500,
+    });
+    const sid = (x: (typeof list)[number]) => x.studentId || ((x.payload as any)?.studentId ? String((x.payload as any).studentId) : null);
+    const ids = [...new Set(list.map(sid).filter(Boolean) as string[])];
+    const scope = await reportScope(req);
+    const students = ids.length ? await prisma.financeStudent.findMany({
+      where: { id: { in: ids }, workspaceId }, select: { id: true, code: true, name: true, paidAmount: true, associateId: true },
+    }) : [];
+    const byId = new Map(students.map((s) => [s.id, s]));
+    const mineStudents = scope ? new Set((await prisma.financeStudent.findMany({ where: { ...scope.studentWhere, id: { in: ids } }, select: { id: true } })).map((s) => s.id)) : null;
+    const visible = list.filter((x) => !mineStudents || x.createdById === req.user!.id || (sid(x) && mineStudents.has(sid(x)!)));
+    const users = await prisma.user.findMany({ where: { id: { in: [...new Set(visible.map((x) => x.createdById))] } }, select: { id: true, name: true } });
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const associates = await prisma.financeAssociate.findMany({ where: { workspaceId }, select: { id: true, name: true } });
+    const aName = new Map(associates.map((a) => [a.id, a.name]));
+    const admin = !scope;
+    res.json(visible.map((x) => {
+      const p: any = x.payload || {};
+      const st = sid(x) ? byId.get(sid(x)!) : undefined;
+      const files: { name: string }[] = Array.isArray(p.attachments) && p.attachments.length ? p.attachments : p.attachmentUrl ? [{ name: p.attachmentName || 'Anexo' }] : [];
+      return {
+        id: x.id, status: x.status, error: x.error, trigger: x.trigger, runAt: x.runAt, createdAt: x.createdAt,
+        paymentStep: x.paymentStep, paidSince: st && x.trigger === 'payment' ? Math.max(0, Math.round((st.paidAmount - (x.baselinePaid || 0)) * 100) / 100) : null,
+        contactId: x.contactId, contactName: x.contactName, subject: p.subject || null, files: files.map((f) => f.name),
+        ict: p.ict ?? null, customMessage: !!p.customMessage,
+        student: st ? { id: st.id, code: st.code, name: st.name, associate: st.associateId ? aName.get(st.associateId) || null : null } : null,
+        createdBy: uName.get(x.createdById) || null, canChange: admin || x.createdById === req.user!.id,
+      };
+    }));
+  } catch (e) { next(e); }
+});
+
 // ---------- Relatorio semanal de um colaborador (Envios e ICT) ----------
 // Escrito na primeira pessoa: "Nesta semana fiz X entregas...". A semana e escolhida no ecra (por defeito de quinta a quarta).
 type Person = { key: string; name: string; associateId: string | null; userId: string | null };

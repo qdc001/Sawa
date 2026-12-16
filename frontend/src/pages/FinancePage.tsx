@@ -14,10 +14,11 @@ import FinancePhaseBoard from '../components/finance/FinancePhaseBoard';
 import FinanceReports from '../components/finance/FinanceReports';
 import FinanceDeliveries from '../components/finance/FinanceDeliveries';
 import FinanceMyLedger from '../components/finance/FinanceMyLedger';
+import FinanceScheduled from '../components/finance/FinanceScheduled';
 import { MyPayInfo } from '../components/finance/FinancePayInfo';
 import { FinanceCoupons, FinanceDistribution, FinanceInvestments, FinanceMine, FinanceProgram, FinanceSettings } from '../components/finance/FinanceOther';
 
-type Tab = 'overview' | 'months' | 'ledger' | 'students' | 'installments' | 'phases' | 'reports' | 'program' | 'commissions' | 'investments' | 'distribution' | 'coupons' | 'settings' | 'mine' | 'payinfo' | 'deliveries' | 'myledger';
+type Tab = 'overview' | 'months' | 'ledger' | 'students' | 'installments' | 'phases' | 'reports' | 'program' | 'commissions' | 'investments' | 'distribution' | 'coupons' | 'settings' | 'mine' | 'payinfo' | 'deliveries' | 'myledger' | 'scheduled';
 
 const ADMIN_TABS: { v: Tab; label: string }[] = [
   { v: 'overview', label: 'Fluxo de caixa' },
@@ -28,6 +29,7 @@ const ADMIN_TABS: { v: Tab; label: string }[] = [
   { v: 'phases', label: 'Quadro de fases' },
   { v: 'reports', label: 'Relatórios' },
   { v: 'deliveries', label: 'Envios e ICT' },
+  { v: 'scheduled', label: 'Trabalhos agendados' },
   { v: 'program', label: 'Painel e Associados' },
   { v: 'commissions', label: 'Desempenho do lote' },
   { v: 'investments', label: 'Investimentos' },
@@ -43,6 +45,7 @@ const MEMBER_TABS: { v: Tab; label: string }[] = [
   { v: 'phases', label: 'Quadro de fases' },
   { v: 'reports', label: 'Relatórios' },
   { v: 'deliveries', label: 'Envios e ICT' },
+  { v: 'scheduled', label: 'Trabalhos agendados' },
   { v: 'mine', label: 'O meu desempenho do lote' },
   { v: 'payinfo', label: 'Os meus dados de pagamento' },
 ];
@@ -86,7 +89,7 @@ export default function FinancePage() {
 
   if (!isMetaWorkspace(workspace?.name)) return <Navigate to="/" replace />;
 
-  const needsData = !['students', 'phases', 'program', 'mine', 'payinfo', 'deliveries', 'myledger', ...(isAdmin ? [] : ['reports'])].includes(tab);
+  const needsData = !['students', 'phases', 'program', 'mine', 'payinfo', 'deliveries', 'myledger', 'scheduled', ...(isAdmin ? [] : ['reports'])].includes(tab);
   return (
     <div className="p-4 lg:p-6 space-y-4">
       <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -138,6 +141,7 @@ export default function FinancePage() {
           {tab === 'payinfo' && <MyPayInfo />}
           {tab === 'deliveries' && <FinanceDeliveries />}
           {tab === 'myledger' && <FinanceMyLedger />}
+          {tab === 'scheduled' && <FinanceScheduled />}
         </>
       )}
     </div>
