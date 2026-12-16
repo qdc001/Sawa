@@ -7,7 +7,8 @@ import { AiQuotaExceededError } from '../lib/aiUsage';
 
 const router = Router();
 const ALLOWED_ROLES = ['OWNER', 'ADMIN', 'MANAGER'];
-const MAX_CHATS = 40;        // conversas enviadas a IA por analise (mais recentes primeiro)
+const MAX_CHATS = 40;        // conversas enviadas a IA por parte (as seguintes vao na parte seguinte)
+const MAX_DONE_IDS = 5000;   // conversas ja vistas numa serie de partes
 const BATCH_SIZE = 4;        // conversas por chamada a IA
 const MAX_MESSAGES = 50000;
 const JOB_TTL_MS = 30 * 60 * 1000;
@@ -41,6 +42,8 @@ type Job = {
   payload?: {
     days: number; eligible: number; analysed: number; aiAnalysed: number; fallback: number;
     okCount: number; truncated: boolean; conversations: Result[];
+    // Analise por partes: o periodo fica fixo (since) e cada parte salta as conversas ja vistas (doneIds).
+    part: number; since: string; doneIds: string[]; remaining: number; periodTotal: number;
   };
 };
 const jobs = new Map<string, Job>();
@@ -82,11 +85,13 @@ const SYSTEM_PROMPT =
   'Responde SEMPRE em português de Portugal, só com JSON: {"conversas":[{"id":"<id recebido>","problema":true|false,"gravidade":"baixa"|"media"|"alta","categorias":[chaves de: sem_resposta, insistencia, reclamacao, promessa, erro_equipa, tom, oportunidade, outro],"resumo":"1-2 frases sobre o que se passa","acao_sugerida":"1 frase com o que a equipa deve fazer agora"}]}. ' +
   'Inclui TODAS as conversas recebidas. Se problema=false, gravidade="baixa", categorias=[] e resumo curto.';
 
-async function runJob(job: Job, days: number) {
+type Continue = { since: Date; doneIds: Set<string>; part: number };
+
+async function runJob(job: Job, days: number, cont: Continue | null = null) {
   try {
     const workspaceId = job.workspaceId;
     const now = new Date();
-    const since = new Date(now.getTime() - days * 24 * 3600 * 1000);
+    const since = cont?.since || new Date(now.getTime() - days * 24 * 3600 * 1000);
 
     const rows = await prisma.message.findMany({
       where: {
@@ -129,7 +134,8 @@ async function runJob(job: Job, days: number) {
     // ha mais tempo; as regras decidem a prioridade, a IA decide o veredicto.
     const priority = new Map<string, number>();
     for (const [id, g] of groups) priority.set(id, analyzeConversation(g.msgs, now, { hasOwner: !!g.owner }).score);
-    const eligible = [...groups.entries()].sort((a, b) =>
+    const done = cont?.doneIds || new Set<string>();
+    const eligible = [...groups.entries()].filter(([id]) => !done.has(id)).sort((a, b) =>
       (priority.get(b[0]) || 0) - (priority.get(a[0]) || 0) || b[1].lastAt - a[1].lastAt);
     const chosen = eligible.slice(0, MAX_CHATS);
     job.total = chosen.length;
@@ -233,6 +239,10 @@ async function runJob(job: Job, days: number) {
     job.payload = {
       days, eligible: eligible.length, analysed: chosen.length, aiAnalysed, fallback, okCount,
       truncated: rows.length >= MAX_MESSAGES, conversations: results,
+      part: cont?.part || 1, since: since.toISOString(),
+      doneIds: [...done, ...chosen.map(([id]) => id)].slice(-MAX_DONE_IDS),
+      remaining: eligible.length - chosen.length,
+      periodTotal: done.size + eligible.length,
     };
     // Guarda aqui e nao no browser: assim fica no historico mesmo que quem
     // lancou a analise saia da pagina antes de ela acabar.
@@ -271,7 +281,19 @@ router.post('/start', async (req: AuthRequest, res: Response, next) => {
   try {
     if (!guard(req, res)) return;
     const workspaceId = req.user!.workspaceId;
-    const days = Math.min(Math.max(Number(req.body?.days) || 2, 1), 30);
+    let days = Math.min(Math.max(Number(req.body?.days) || 2, 1), 30);
+    // Parte seguinte de uma analise: o mesmo periodo, sem as conversas ja vistas.
+    let cont: Continue | null = null;
+    if (req.body?.continueRunId) {
+      const prev = await prisma.chatAnalysisRun.findFirst({ where: { id: String(req.body.continueRunId), workspaceId }, select: { days: true, result: true } });
+      const r: any = prev?.result;
+      if (!prev || !r?.since || !Array.isArray(r.doneIds)) {
+        return res.status(400).json({ message: 'Não dá para continuar esta análise (é anterior às análises por partes). Faz uma análise nova.' });
+      }
+      if (!r.remaining) return res.status(400).json({ message: 'Esta análise já viu todas as conversas do período.' });
+      days = prev.days;
+      cont = { since: new Date(r.since), doneIds: new Set(r.doneIds.map(String)), part: (Number(r.part) || 1) + 1 };
+    }
 
     const nowMs = Date.now();
     for (const [id, j] of jobs) if (nowMs - j.startedAt > JOB_TTL_MS) jobs.delete(id);
@@ -286,7 +308,7 @@ router.post('/start', async (req: AuthRequest, res: Response, next) => {
       createdByName: me?.name || null, runId: null,
     };
     jobs.set(job.id, job);
-    runJob(job, days).catch(() => {});
+    runJob(job, days, cont).catch(() => {});
     res.json({ jobId: job.id });
   } catch (e) { next(e); }
 });

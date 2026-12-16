@@ -13,6 +13,8 @@ type Item = {
 type Result = {
   days: number; eligible: number; analysed: number; aiAnalysed: number; fallback: number;
   okCount: number; truncated: boolean; conversations: Item[];
+  // Analise por partes (analises antigas nao tem estes campos).
+  part?: number; since?: string; remaining?: number; periodTotal?: number;
 };
 type RunSummary = { id: string; days: number; analysed: number; attention: number; createdByName: string | null; createdAt: string };
 type Viewing = { id: string; days: number; createdByName: string | null; createdAt: string };
@@ -37,6 +39,7 @@ function fmtWait(h: number): string {
 }
 
 const fmtDate = (d: string) => new Date(d).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
+const MAX_PART = 40; // conversas por parte (igual ao servidor)
 const rangeLabel = (d: number) => RANGES.find((r) => r.v === d)?.label || `Últimos ${d} dias`;
 
 export default function ChatAnalysisPanel() {
@@ -117,14 +120,15 @@ export default function ChatAnalysisPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const analyse = async () => {
+  // continueRunId: analisar a parte seguinte (as 40 conversas seguintes do mesmo periodo).
+  const analyse = async (continueRunId?: string) => {
     openToken.current++;
     setRunning(true);
     setResult(null);
     setViewing(null);
     setProgress({ done: 0, total: 0 });
     try {
-      const { data } = await api.post('/chat-analysis/start', { days });
+      const { data } = await api.post('/chat-analysis/start', continueRunId ? { continueRunId } : { days });
       follow(data.jobId as string);
     } catch (e: any) {
       stop();
@@ -139,13 +143,13 @@ export default function ChatAnalysisPanel() {
       <div className="card p-5">
         <h3 className="font-semibold mb-1 flex items-center gap-2"><Sparkles size={16} style={{ color: '#8B5CF6' }} /> Análise de conversas por IA</h3>
         <p className="text-xs mb-4" style={{ color: 'var(--text-muted)' }}>
-          A IA lê as conversas com actividade no período (até 40, primeiro as com mais sinais de problema, sem grupos de WhatsApp) e aponta as que precisam de atenção: clientes sem resposta, a insistir ou insatisfeitos, promessas por cumprir, falhas da equipa e oportunidades em risco. Envia o fim de cada conversa ao serviço de IA e gasta tokens.
+          A IA lê as conversas com actividade no período (40 de cada vez, primeiro as com mais sinais de problema, sem grupos de WhatsApp; no fim de cada parte podes analisar as 40 seguintes) e aponta as que precisam de atenção: clientes sem resposta, a insistir ou insatisfeitos, promessas por cumprir, falhas da equipa e oportunidades em risco. Envia o fim de cada conversa ao serviço de IA e gasta tokens.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <select value={days} onChange={(e) => setDays(Number(e.target.value))} disabled={running} className="input-base" style={{ width: 'auto', padding: '4px 8px', fontSize: 13 }}>
             {RANGES.map((r) => <option key={r.v} value={r.v}>{r.label}</option>)}
           </select>
-          <button onClick={analyse} disabled={running} className="text-sm px-3 py-1.5 rounded font-medium flex items-center gap-1.5" style={{ background: 'var(--primary)', color: '#fff', opacity: running ? 0.7 : 1 }}>
+          <button onClick={() => analyse()} disabled={running} className="text-sm px-3 py-1.5 rounded font-medium flex items-center gap-1.5" style={{ background: 'var(--primary)', color: '#fff', opacity: running ? 0.7 : 1 }}>
             {running ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} {running ? 'A analisar...' : 'Analisar com IA'}
           </button>
           {running && progress.total > 0 && (
@@ -169,7 +173,7 @@ export default function ChatAnalysisPanel() {
             >
               {!viewing && <option value="">Escolher análise anterior...</option>}
               {history.map((h) => (
-                <option key={h.id} value={h.id}>{fmtDate(h.createdAt)} · {rangeLabel(h.days)} · {h.attention} a precisar de atenção</option>
+                <option key={h.id} value={h.id}>{fmtDate(h.createdAt)} · {rangeLabel(h.days)} · {h.analysed} conversas vistas · {h.attention} a precisar de atenção</option>
               ))}
             </select>
           </div>
@@ -183,8 +187,27 @@ export default function ChatAnalysisPanel() {
               Análise de {fmtDate(viewing.createdAt)} · {rangeLabel(viewing.days)}{viewing.createdByName && ` · feita por ${viewing.createdByName}`}. Mostra a situação nesse momento.
             </p>
           )}
+          {result.periodTotal !== undefined && result.periodTotal > MAX_PART && (() => {
+            const part = result.part || 1;
+            const seen = result.periodTotal - (result.remaining || 0);
+            const from = seen - result.analysed + 1;
+            return (
+              <div className="card p-3 flex items-center gap-3 flex-wrap text-sm">
+                <span className="flex-1" style={{ color: 'var(--text-secondary)' }}>
+                  <b>Parte {part}</b>: conversas {from} a {seen} de {result.periodTotal} com actividade no período
+                  {result.since && ` (desde ${fmtDate(result.since)})`}.
+                  {result.remaining ? ` Faltam ${result.remaining}.` : ' Já foram vistas todas.'}
+                </span>
+                {!!result.remaining && viewing && (
+                  <button onClick={() => analyse(viewing.id)} disabled={running} className="text-sm px-3 py-1.5 rounded font-medium flex items-center gap-1.5" style={{ background: 'var(--primary)', color: '#fff', opacity: running ? 0.7 : 1 }}>
+                    <Sparkles size={14} /> Analisar as próximas {Math.min(MAX_PART, result.remaining)}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            <b>{result.analysed}</b> conversas analisadas{result.eligible > result.analysed && ` (de ${result.eligible} com actividade; primeiro as com mais sinais de problema)`} ·{' '}
+            <b>{result.analysed}</b> conversas analisadas{result.periodTotal === undefined && result.eligible > result.analysed && ` (de ${result.eligible} com actividade; primeiro as com mais sinais de problema)`} ·{' '}
             <b style={{ color: result.conversations.length ? '#B45309' : '#047857' }}>{result.conversations.length}</b> precisam de atenção · {result.okCount} sem problemas
             {result.fallback > 0 && ` · ${result.fallback} analisadas por regras (a IA falhou)`}
           </p>
