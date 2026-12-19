@@ -58,9 +58,15 @@ export async function closedPeriods(tx: Tx, workspaceId: string): Promise<Set<st
   return out;
 }
 
-export async function recalcStudentLedger(tx: Tx, studentId: string, opts: { frozen?: Set<string> } = {}) {
+// Os meses fechados nunca mudam aqui (19/12: pôr o pacote a um estudante depois de pagar
+// novembro passou 1 000 da comissao do Caleb para a Shirley). "touch" = lancamentos que o
+// utilizador acabou de criar ou editar: esses recalculam-se mesmo num mes fechado.
+export async function recalcStudentLedger(tx: Tx, studentId: string, opts: { frozen?: Set<string>; touch?: string[] } = {}) {
   const st = await tx.financeStudent.findUnique({ where: { id: studentId } });
   if (!st) return;
+  const frozenSet = opts.frozen || await closedPeriods(tx, st.workspaceId);
+  const touched = new Set(opts.touch || []);
+  const isFrozen = (e: { id: string; period: string }) => frozenSet.has(e.period) && !touched.has(e.id);
   const settings = await tx.financeSettings.findUnique({ where: { workspaceId: st.workspaceId } });
   const rate = settings?.commissionRate ?? 0.25;
   // IVA (11/12, pedido do dono): valor x taxa (ex.: 20 000 x 0,16 = 3 200). Sai da
@@ -74,7 +80,7 @@ export async function recalcStudentLedger(tx: Tx, studentId: string, opts: { fro
 
   if (!st.ledgerBalance) {
     for (const e of entries) {
-      if (opts.frozen?.has(e.period)) continue;
+      if (isFrozen(e)) continue;
       const vatAmount = vatOf(e.revenue);
       if (!e.defenseAmount && !e.defenseCommission && !e.defenseAssociateId && vatAmount === e.vatAmount) continue;
       await tx.financeEntry.update({
@@ -89,7 +95,7 @@ export async function recalcStudentLedger(tx: Tx, studentId: string, opts: { fro
   const parts = splitDefense(st.totalValue, share, entries.map((e) => e.revenue), st.openingPaid);
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (opts.frozen?.has(e.period)) continue;
+    if (isFrozen(e)) continue;
     const vatAmount = vatOf(e.revenue);
     // Pagamentos antes de "ledgerSince" ficam com a comissao que tinham (ja foi paga); so o IVA se acerta.
     if (st.ledgerSince && (!e.date || e.date < st.ledgerSince)) {
@@ -134,6 +140,29 @@ export function openingFromSums(st: { paidAmount: number; installmentsPaid: numb
   const openingPaid = round2(st.paidAmount - linked);
   if (openingPaid < -0.01) return { ok: false as const, linked, openingPaid: 0, openingInstallments: 0 };
   return { ok: true as const, linked, openingPaid: Math.max(0, openingPaid), openingInstallments: Math.max(0, st.installmentsPaid - linkedCount) };
+}
+
+// Arranque (19/12): repoe o pagamento de 25/11 da Mirela Satar (E758) como estava quando
+// novembro foi pago (comissao toda do Caleb). O pacote foi posto depois e passou 4 000 para a
+// parte da defesa da Shirley. Idempotente: so mexe se ainda tiver a parte da defesa.
+export async function repairNov2026Defense(): Promise<void> {
+  try {
+    const rows = await prisma.financeEntry.findMany({
+      where: { period: '2026-11', type: 'RECEITA', revenue: 6000, defenseAmount: 4000, date: { gte: new Date('2026-11-24T12:00:00Z'), lt: new Date('2026-11-25T23:59:59Z') }, student: { code: 'E758' } },
+      select: { id: true, workspaceId: true, associateId: true, revenue: true },
+    });
+    for (const e of rows) {
+      const s = await prisma.financeSettings.findUnique({ where: { workspaceId: e.workspaceId } });
+      const rate = s?.commissionRate ?? 0.25;
+      await prisma.financeEntry.update({
+        where: { id: e.id },
+        data: { defenseAmount: 0, defenseCommission: 0, defenseAssociateId: null, commission: e.associateId ? round2(e.revenue * rate) : 0 },
+      });
+      console.log('[finance] reposto o pagamento de 25/11 da Mirela Satar (novembro ja pago)');
+    }
+  } catch (e: any) {
+    console.error('[finance] reposicao de novembro falhou:', e?.message || e);
+  }
 }
 
 // Arranque: acerta o IVA dos estudantes que pagam IVA para a formula actual

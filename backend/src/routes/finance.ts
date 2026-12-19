@@ -346,14 +346,14 @@ router.patch('/entries/:id', adminOnly, async (req: AuthRequest, res: Response, 
       const ids = [...new Set([cur.studentId, studentId].filter(Boolean))] as string[];
       for (const st of await tx.financeStudent.findMany({ where: { id: { in: ids } } })) {
         // Saldo automatico: recalcula tudo a partir dos lancamentos (valor, data e ligacao contam).
-        if (st.ledgerBalance) { await recalcStudentLedger(tx, st.id); continue; }
+        if (st.ledgerBalance) { await recalcStudentLedger(tx, st.id, { touch: [cur.id] }); continue; }
         // Dados antigos: so acerta o valor pago quando muda o valor do mesmo estudante (ligar/desligar nao mexe no saldo da planilha).
         if (st.id === cur.studentId && st.id === studentId && revenue !== cur.revenue) {
           const s2 = await tx.financeStudent.update({ where: { id: st.id }, data: { paidAmount: { increment: revenue - cur.revenue } } });
           await tx.financeStudent.update({ where: { id: st.id }, data: { status: studentAfterPayment(s2) } });
         }
         // IVA: o lancamento passou a ser (ou deixou de ser) deste estudante, ou mudou de valor.
-        await recalcStudentLedger(tx, st.id);
+        await recalcStudentLedger(tx, st.id, { touch: [cur.id] });
       }
       return tx.financeEntry.findUniqueOrThrow({ where: { id: up.id }, include: entryInclude });
     });
@@ -731,7 +731,7 @@ async function addStudentPayment(req: AuthRequest, st: StudentRow, o: {
     });
     const due = o.nextDueDate !== undefined ? { nextDueDate: o.nextDueDate } : {};
     if (st.ledgerBalance) {
-      await recalcStudentLedger(tx, st.id);
+      await recalcStudentLedger(tx, st.id, { touch: [entry.id] });
       if (o.nextDueDate !== undefined) await tx.financeStudent.update({ where: { id: st.id }, data: due });
     } else {
       const paid = st.paidAmount + o.amount;
@@ -739,7 +739,7 @@ async function addStudentPayment(req: AuthRequest, st: StudentRow, o: {
         where: { id: st.id },
         data: { paidAmount: paid, installmentsPaid: st.installmentsPaid + 1, ...due, status: studentAfterPayment({ totalValue: st.totalValue, paidAmount: paid }) },
       });
-      if (st.vat) await recalcStudentLedger(tx, st.id);
+      if (st.vat) await recalcStudentLedger(tx, st.id, { touch: [entry.id] });
     }
     return {
       entry: await tx.financeEntry.findUniqueOrThrow({ where: { id: entry.id }, include: entryInclude }),
