@@ -25,6 +25,9 @@ const WINDOW_MS = 24 * 3600_000;
 export type CloudSettings = {
   primary?: boolean;
   fallbackEvolution?: boolean;
+  // Janela de 24 h fechada: enviar pela Evolution (texto livre, sem custo de
+  // modelo) em vez do modelo pago. Se a Evolution falhar, vai o modelo.
+  closedWindowViaEvolution?: boolean;
   followupTemplate?: { name: string; lang: string; body?: string | null } | null;
 };
 

@@ -150,7 +150,7 @@ router.post('/ycloud-webhook', async (req: Request, res: Response) => {
 // Campos vazios mantem o valor guardado (o token nao volta ao frontend).
 router.post('/configure', authMiddleware, async (req: AuthRequest, res: Response, next) => {
   try {
-    const { token, phoneId, businessAccountId, verifyToken, appSecret, primary, fallbackEvolution, templateName, templateLang, isActive } = req.body;
+    const { token, phoneId, businessAccountId, verifyToken, appSecret, primary, fallbackEvolution, closedWindowViaEvolution, templateName, templateLang, isActive } = req.body;
     const existing = await prisma.integration.findFirst({ where: { workspaceId: req.user!.workspaceId, type: 'WHATSAPP' } });
     const old: any = existing ? getCreds(existing) : {};
     const provider = (req.body.provider || old.provider || 'meta') === 'ycloud' ? 'ycloud' : 'meta';
@@ -182,6 +182,7 @@ router.post('/configure', authMiddleware, async (req: AuthRequest, res: Response
       ...prev,
       primary: primary === undefined ? !!prev.primary : !!primary,
       fallbackEvolution: fallbackEvolution === undefined ? !!prev.fallbackEvolution : !!fallbackEvolution,
+      closedWindowViaEvolution: closedWindowViaEvolution === undefined ? !!prev.closedWindowViaEvolution : !!closedWindowViaEvolution,
     };
     if (templateName !== undefined) {
       settings.followupTemplate = templateName ? { name: String(templateName).trim(), lang: String(templateLang || 'pt_PT').trim(), body: null } : null;
@@ -236,6 +237,7 @@ router.get('/status', authMiddleware, async (req: AuthRequest, res: Response, ne
       phoneId: cr.phoneId || cr.phoneNumberId || '', businessAccountId: cr.businessAccountId || '',
       hasToken: !!(cr.token || cr.accessToken), hasAppSecret: !!cr.appSecret, hasVerifyToken: !!(cr.verifyToken || process.env.WHATSAPP_VERIFY_TOKEN),
       primary: !!settings.primary, fallbackEvolution: !!settings.fallbackEvolution,
+      closedWindowViaEvolution: !!settings.closedWindowViaEvolution,
       followupTemplate: settings.followupTemplate || null,
     };
     const c = await getCloud(req.user!.workspaceId);

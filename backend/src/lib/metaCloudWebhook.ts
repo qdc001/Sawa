@@ -117,6 +117,16 @@ async function ingest(c: Cloud, msg: any, waId: string, profileName: string, fro
   if (!parsed) return;
 
   const contact = await findOrCreateContact(workspaceId, waId, fromMe ? '' : profileName);
+  // Eco de uma mensagem que o CRM enviou pela Evolution (opcao "fora das 24 h"):
+  // chega com o id da Meta, diferente do id da Evolution guardado. Mesmo texto
+  // para o mesmo contacto nos ultimos 5 min = a mesma mensagem.
+  if (fromMe && parsed.content) {
+    const dup = await prisma.message.findFirst({
+      where: { contactId: contact.id, direction: 'OUTBOUND', content: parsed.content, createdAt: { gte: new Date(Date.now() - 5 * 60_000) } },
+      select: { id: true },
+    });
+    if (dup) return;
+  }
   const ref = msg.referral;
   const source = ref?.source_type === 'ad' ? `Anúncio WhatsApp${ref.headline ? `: ${String(ref.headline).slice(0, 80)}` : ''}` : 'WhatsApp (Meta)';
   const lead = await findOrCreateLead(workspaceId, contact, source);

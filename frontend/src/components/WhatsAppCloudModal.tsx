@@ -8,7 +8,7 @@ import api from '../lib/api';
 type Status = {
   configured: boolean; isActive?: boolean; webhookUrl: string; provider?: 'meta' | 'ycloud'; ycloudWebhookCreated?: boolean;
   phoneId?: string; businessAccountId?: string; hasToken?: boolean; hasAppSecret?: boolean; hasVerifyToken?: boolean;
-  primary?: boolean; fallbackEvolution?: boolean;
+  primary?: boolean; fallbackEvolution?: boolean; closedWindowViaEvolution?: boolean;
   followupTemplate?: { name: string; lang: string; body?: string | null } | null;
   phone?: { display_phone_number?: string; verified_name?: string; quality_rating?: string; messaging_limit_tier?: string; platform_type?: string };
   phoneError?: string;
@@ -18,7 +18,7 @@ type Status = {
 export default function WhatsAppCloudModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [st, setSt] = useState<Status | null>(null);
   const [saving, setSaving] = useState(false);
-  const [f, setF] = useState({ provider: 'ycloud' as 'meta' | 'ycloud', token: '', phoneId: '', businessAccountId: '', verifyToken: '', appSecret: '', primary: false, fallbackEvolution: false, templateName: '', templateLang: 'pt_PT' });
+  const [f, setF] = useState({ provider: 'ycloud' as 'meta' | 'ycloud', token: '', phoneId: '', businessAccountId: '', verifyToken: '', appSecret: '', primary: false, fallbackEvolution: false, closedWindowViaEvolution: false, templateName: '', templateLang: 'pt_PT' });
   const [testTo, setTestTo] = useState('');
   const [testing, setTesting] = useState(false);
 
@@ -29,7 +29,7 @@ export default function WhatsAppCloudModal({ onClose, onSaved }: { onClose: () =
       ...s,
       provider: data.configured ? (data.provider || 'meta') : s.provider,
       phoneId: data.phoneId || '', businessAccountId: data.businessAccountId || '',
-      primary: !!data.primary, fallbackEvolution: !!data.fallbackEvolution,
+      primary: !!data.primary, fallbackEvolution: !!data.fallbackEvolution, closedWindowViaEvolution: !!data.closedWindowViaEvolution,
       templateName: data.followupTemplate?.name || '', templateLang: data.followupTemplate?.lang || 'pt_PT',
     }));
   };
@@ -160,6 +160,10 @@ export default function WhatsAppCloudModal({ onClose, onSaved }: { onClose: () =
               <label className="flex items-start gap-2 text-xs">
                 <input type="checkbox" checked={f.fallbackEvolution} onChange={(e) => setF({ ...f, fallbackEvolution: e.target.checked })} />
                 <span>Se a Meta falhar (erro técnico), tentar pela Evolution. Deixa desligado para não voltar a arriscar restrições.</span>
+              </label>
+              <label className="flex items-start gap-2 text-xs">
+                <input type="checkbox" checked={f.closedWindowViaEvolution} onChange={(e) => setF({ ...f, closedWindowViaEvolution: e.target.checked })} />
+                <span><b>Fora das 24 h, enviar pela Evolution.</b> Dentro da janela vai pela Meta; quando o contacto não escreve há mais de 24 h, o texto sai pela Evolution (sem custo de modelo), com pelo menos 30 s entre envios. Se a Evolution falhar, vai o modelo de follow-up. A Evolution tem de estar ligada ao mesmo número.</span>
               </label>
             </div>
 

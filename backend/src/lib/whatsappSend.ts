@@ -12,7 +12,7 @@ import prisma from './prisma';
 import { getCreds } from './integrationCrypto';
 import { publicMediaUrl } from './evolutionMedia';
 import { evoNumber } from './phoneFormat';
-import { cloudPrimary, contactForPhone, getCloud, markRead, sendCloud } from './metaCloud';
+import { cloudPrimary, contactForPhone, getCloud, markRead, sendCloud, windowOpenFor } from './metaCloud';
 
 // Acima disto, preferimos mandar URL em vez de base64. O base64 infla o
 // payload em ~33% e vai tudo num unico JSON; ficheiros grandes (viram-se
@@ -91,13 +91,65 @@ export async function sendWhatsAppOut(
   // 0. API oficial da Meta como canal principal (Integracoes > WhatsApp oficial).
   const primary = await cloudPrimary(workspaceId);
   if (primary) {
+    // Opcao "Fora das 24 h, enviar pela Evolution" (20/12): dentro da janela
+    // vai pela API oficial (sem custo); fora dela, texto livre pela Evolution
+    // em vez do modelo pago. Se a Evolution falhar, segue o modelo.
+    if (primary.settings.closedWindowViaEvolution && !String(phone).includes('@g.us')) {
+      const contact = await contactForPhone(workspaceId, String(phone));
+      if (contact && !(await windowOpenFor(contact.id))) {
+        await evolutionPace(workspaceId);
+        const e = await sendViaEvolution(workspaceId, phone, content, type, mediaUrl, fileName);
+        if (e?.ok) return e;
+        console.warn(`[whatsappSend] fora das 24 h: Evolution ${e ? `falhou (${e.error})` : 'nao configurada'}; a enviar o modelo`);
+      }
+    }
     const r = await sendCloud(primary, phone, content, type, mediaUrl, fileName);
-    // Janela fechada nao se resolve pela Evolution (seria o mesmo numero por fora da API).
+    // Janela fechada nao se resolve pelo fallback tecnico (ver a opcao acima).
     if (r.ok || r.windowClosed || !primary.settings.fallbackEvolution) return r;
     console.warn(`[whatsappSend] API oficial falhou (${r.error}); a tentar a Evolution`);
   }
 
   // 1. Tentar Evolution
+  const viaEvo = await sendViaEvolution(workspaceId, phone, content, type, mediaUrl, fileName);
+  if (viaEvo) return viaEvo;
+
+  // 2. Fallback WhatsApp Cloud (Meta), quando nao e o principal
+  if (!primary) {
+    const cloud = await getCloud(workspaceId);
+    if (cloud) return sendCloud(cloud, phone, content, type, mediaUrl, fileName);
+  }
+
+  return { ok: false, error: 'Sem integracao WhatsApp activa' };
+}
+
+// Envios fora das 24 h pela Evolution sao follow-ups a quem nao respondeu:
+// e o tipo de mensagem que mais leva a denuncias. Entre dois envios destes
+// (em qualquer conversa) passam pelo menos 30 a 40 s.
+const EVO_GAP_MS = process.env.EVO_CLOSED_WINDOW_GAP_MS ? Number(process.env.EVO_CLOSED_WINDOW_GAP_MS) : 30_000;
+const evoChain = new Map<string, Promise<void>>();
+const evoLastAt = new Map<string, number>();
+function evolutionPace(workspaceId: string): Promise<void> {
+  const prev = evoChain.get(workspaceId) || Promise.resolve();
+  const p = prev.then(async () => {
+    const gap = EVO_GAP_MS + Math.floor(Math.random() * (EVO_GAP_MS / 3));
+    const wait = (evoLastAt.get(workspaceId) || 0) + gap - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    evoLastAt.set(workspaceId, Date.now());
+  });
+  evoChain.set(workspaceId, p.catch(() => {}));
+  return p;
+}
+
+// Envio pela Evolution. Devolve null se nao houver integracao Evolution activa
+// e configurada (o caller decide o que fazer a seguir).
+async function sendViaEvolution(
+  workspaceId: string,
+  phone: string,
+  content: string,
+  type: string,
+  mediaUrl?: string,
+  fileName?: string,
+): Promise<WhatsAppSendResult | null> {
   const evo = await prisma.integration.findFirst({
     where: { workspaceId, type: 'WEBHOOK', name: { contains: 'evolution', mode: 'insensitive' }, isActive: true },
   });
@@ -250,14 +302,7 @@ export async function sendWhatsAppOut(
       }
     }
   }
-
-  // 2. Fallback WhatsApp Cloud (Meta), quando nao e o principal
-  if (!primary) {
-    const cloud = await getCloud(workspaceId);
-    if (cloud) return sendCloud(cloud, phone, content, type, mediaUrl, fileName);
-  }
-
-  return { ok: false, error: 'Sem integracao WhatsApp activa' };
+  return null;
 }
 
 // Envia "presence" (typing indicator) ao destinatario via Evolution API.
