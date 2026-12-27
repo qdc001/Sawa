@@ -3144,6 +3144,13 @@ export async function isHandoffContact(workspaceId: string, contactId: string): 
   return digits(c?.whatsapp) === phone || digits(c?.phone) === phone;
 }
 
+// O texto do EDITAR traz o proprio aviso colado (27/12: uma estudante recebeu
+// "Sherone precisa de ti" com o numero dela)? Esse texto nunca vai ao estudante.
+export function hasInternalAlertText(text: string): boolean {
+  const t = String(text || '').normalize('NFD').replace(/[\u0300-\u036f*_]/g, '').toLowerCase();
+  return /sherone precisa de ti|resposta a espera de aprovacao|a espera da tua aprovacao|resposta que eu proponho|responde aqui:|\b(ok|nao|editar)\s+\d{4}\s*(=|e o texto novo)/.test(t);
+}
+
 // Resposta da equipa no WhatsApp: "OK 1234", "NAO 1234", "EDITAR 1234 texto".
 export async function handleTeamReply(workspaceId: string, text: string, io?: any): Promise<boolean> {
   const m = String(text || '').trim().match(/^(ok|sim|envia|enviar|n[aã]o|nao envia|editar|edita|edit)\s*[#:]?\s*(\d{4})\b[\s:,.-]*([\s\S]*)$/i);
@@ -3161,7 +3168,7 @@ export async function handleTeamReply(workspaceId: string, text: string, io?: an
   }
   const cmd = m[1].toLowerCase().startsWith('n') ? 'nao' : m[1].toLowerCase().startsWith('edit') ? 'editar' : 'ok';
   const code = m[2];
-  const edited = m[3].trim();
+  const edited = m[3].replace(/^[\s=]+/, '').trim(); // "EDITAR 1234 = texto": o "=" nao faz parte
   const rec = await prisma.aiSalesSuggestion.findFirst({
     where: { workspaceId, modelUsed: { startsWith: 'leizpro' }, actionPayload: { path: ['code'], equals: code }, createdAt: { gte: new Date(Date.now() - 3 * 86_400_000) } },
     orderBy: { createdAt: 'desc' },
@@ -3172,6 +3179,11 @@ export async function handleTeamReply(workspaceId: string, text: string, io?: an
   const p = (rec.actionPayload as any) || {};
   if (p.teamDecision) { await reply(`O ${code} (${name}) já tinha sido tratado.`); return true; }
   if (cmd === 'editar' && !edited) { await reply(`Escreve o texto novo a seguir ao código: *EDITAR ${code} o teu texto*.`); return true; }
+  if (cmd === 'editar' && hasInternalAlertText(edited)) {
+    // Nao marca como tratado: o codigo continua a servir para a segunda tentativa.
+    await reply(`⚠️ Não enviei nada a ${name}: o texto traz o aviso interno colado. Escreve só o texto para o estudante: *EDITAR ${code} o teu texto*.`);
+    return true;
+  }
   // A conversa ja teve resposta (no CRM ou no telemovel) depois deste aviso: nao envia.
   const answered = await prisma.message.findFirst({
     where: { contactId: rec.contactId, direction: 'OUTBOUND', isInternal: false, createdAt: { gt: rec.createdAt } }, select: { id: true },
