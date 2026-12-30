@@ -321,7 +321,14 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
 // POST /api/messages
 router.post('/', async (req: AuthRequest, res: Response, next) => {
   try {
-    const { content, channel, contactId, leadId, type, direction, mediaUrl, mediaType, replyToId, isInternal, fileName } = req.body;
+    res.status(201).json(await createMessage(req.user!, req.body, req.app.get('io')));
+  } catch (e) { next(e); }
+});
+
+// Cria (e envia) uma mensagem em nome do utilizador. Partilhado com o
+// servidor MCP (lib/mcpTools.ts), para os dois enviarem da mesma maneira.
+export async function createMessage(user: { id: string; workspaceId: string }, input: any, io: any) {
+    const { content, channel, contactId, leadId, type, direction, mediaUrl, mediaType, replyToId, isInternal, fileName } = input;
     // Conteudo (a legenda/comentario) pode ficar vazio quando ha um anexo —
     // so e obrigatorio para mensagens de texto puro.
     if (!content && !mediaUrl) throw new AppError('Conteudo obrigatório', 400);
@@ -344,7 +351,7 @@ router.post('/', async (req: AuthRequest, res: Response, next) => {
         if (!phone) {
           sendError = 'Contacto sem número de WhatsApp';
         } else {
-          const result = await sendWhatsAppOut(req.user!.workspaceId, phone, content, type || 'TEXT', mediaUrl, fileName);
+          const result = await sendWhatsAppOut(user.workspaceId, phone, content, type || 'TEXT', mediaUrl, fileName);
           if (result.ok) { externalId = result.externalId; status = 'SENT'; sentText = result.renderedText; }
           else { sendError = result.error; status = 'FAILED'; }
         }
@@ -353,7 +360,7 @@ router.post('/', async (req: AuthRequest, res: Response, next) => {
         if (!recipientId) {
           sendError = `Contacto sem ID ${channel}`;
         } else {
-          const result = await sendMetaOut(req.user!.workspaceId, channel as any, recipientId, content, type || 'TEXT', mediaUrl);
+          const result = await sendMetaOut(user.workspaceId, channel as any, recipientId, content, type || 'TEXT', mediaUrl);
           if (result.ok) { externalId = result.externalId; status = 'SENT'; }
           else { sendError = result.error; status = 'FAILED'; }
         }
@@ -376,7 +383,7 @@ router.post('/', async (req: AuthRequest, res: Response, next) => {
         mediaUrl, mediaType,
         fileName: fileName || null,
         externalId,
-        sentById: req.user!.id,
+        sentById: user.id,
       },
       include: messageInclude,
     });
@@ -393,13 +400,12 @@ router.post('/', async (req: AuthRequest, res: Response, next) => {
           where: { direction: 'INBOUND', readAt: null, contactId },
           data: { readAt: new Date(), status: 'READ' },
         });
-        evolutionMarkRead(req.user!.workspaceId, inboundUnread).catch(() => {});
+        evolutionMarkRead(user.workspaceId, inboundUnread).catch(() => {});
       }
     }
 
-    const io = req.app.get('io');
     if (message.leadId) io.to(`lead:${message.leadId}`).emit('message:new', message);
-    io.to(`workspace:${req.user!.workspaceId}`).emit('message:new', message);
+    io.to(`workspace:${user.workspaceId}`).emit('message:new', message);
 
     // Sugestoes da IA Vendedora ficam obsoletas quando o humano envia mensagem
     // manual: descarta-as para nao aparecerem como sugestao desactualizada no
@@ -416,12 +422,12 @@ router.post('/', async (req: AuthRequest, res: Response, next) => {
             data: {
               status: 'DISCARDED',
               decidedAt: new Date(),
-              decidedById: req.user!.id,
+              decidedById: user.id,
               errorDetail: 'superseded: humano enviou mensagem manual',
             },
           });
           for (const s of obsolete) {
-            io.to(`workspace:${req.user!.workspaceId}`).emit('aiSales:decided', { id: s.id, status: 'DISCARDED' });
+            io.to(`workspace:${user.workspaceId}`).emit('aiSales:decided', { id: s.id, status: 'DISCARDED' });
           }
         }
       } catch (e: any) {
@@ -434,17 +440,13 @@ router.post('/', async (req: AuthRequest, res: Response, next) => {
     if (!message.isInternal && message.direction === 'OUTBOUND') {
       const { triggerAutomations } = await import('../lib/automationEngine');
       triggerAutomations({
-        type: 'message_sent', workspaceId: req.user!.workspaceId,
+        type: 'message_sent', workspaceId: user.workspaceId,
         entityType: 'message', entityId: message.id,
       }).catch((e) => console.error('Automation message_sent error:', e));
     }
 
-    if (sendError) {
-      return res.status(201).json({ ...message, sendError });
-    }
-    res.status(201).json(message);
-  } catch (e) { next(e); }
-});
+    return sendError ? { ...message, sendError } : message;
+}
 
 // PATCH /api/messages/:id - editar mensagem (conteudo + propagar para canal)
 router.patch('/:id', async (req: AuthRequest, res: Response, next) => {
@@ -868,12 +870,17 @@ router.post('/transcribe-preview', async (req: AuthRequest, res: Response, next)
 // POST /api/messages/:id/transcribe — transcreve o audio da mensagem
 router.post('/:id/transcribe', async (req: AuthRequest, res: Response, next) => {
   try {
+    res.json({ transcription: await transcribeMessage(req.user!.workspaceId, req.params.id) });
+  } catch (e) { next(e); }
+});
+
+export async function transcribeMessage(workspaceId: string, messageId: string): Promise<string> {
     const message = await prisma.message.findFirst({
       where: {
-        id: req.params.id,
+        id: messageId,
         OR: [
-          { contact: { workspaceId: req.user!.workspaceId } },
-          { lead: { workspaceId: req.user!.workspaceId } },
+          { contact: { workspaceId } },
+          { lead: { workspaceId } },
         ],
       },
     });
@@ -882,7 +889,7 @@ router.post('/:id/transcribe', async (req: AuthRequest, res: Response, next) => 
     if (!message.mediaUrl || !isAudio) throw new AppError('Esta mensagem não tem audio para transcrever', 400);
 
     // Cache: se já foi transcrita, devolve logo
-    if (message.transcription) return res.json({ transcription: message.transcription });
+    if (message.transcription) return message.transcription;
 
     const apiKey = process.env.GROQ_API_KEY || process.env.ANTHROPIC_API_KEY;
     if (!apiKey) throw new AppError('GROQ_API_KEY não configurada no backend', 500);
@@ -895,9 +902,8 @@ router.post('/:id/transcribe', async (req: AuthRequest, res: Response, next) => 
       where: { id: message.id },
       data: { transcription: text },
     });
-    res.json({ transcription: updated.transcription });
-  } catch (e) { next(e); }
-});
+    return updated.transcription!;
+}
 
 // DUPLICADO (mantido para retro-compatibilidade — pode ser removido)
 router.delete('/_old/conversation', async (req: AuthRequest, res: Response, next) => {

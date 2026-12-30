@@ -803,7 +803,7 @@ router.post('/leizpro/hand-back', async (req: AuthRequest, res: Response, next) 
 
 // Devolve a conversa a Leiz (descarta pendentes, religa-a nesta conversa) e,
 // se a ultima mensagem for do estudante, a Sherone responde.
-async function handBackAndReply(workspaceId: string, contactId: string, leadId: string | null, userId: string) {
+export async function handBackAndReply(workspaceId: string, contactId: string, leadId: string | null, userId: string) {
     // Sugestoes por enviar desta conversa ja nao servem.
     await prisma.aiSalesSuggestion.updateMany({
       where: { workspaceId, contactId, status: 'PENDING' },
