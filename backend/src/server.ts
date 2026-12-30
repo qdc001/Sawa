@@ -48,6 +48,7 @@ import aiUsageRoutes from './routes/aiUsage';
 import autoTaskRoutes, { runScheduledDeliveries } from './routes/autoTask';
 import billingRoutes from './routes/billing';
 import appointmentRoutes from './routes/appointments';
+import mcpRoutes from './routes/mcp';
 
 
 // Middleware
@@ -91,6 +92,9 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
   hsts: { maxAge: 31536000, includeSubDomains: true, preload: false },
 }));
+// Servidor MCP (claude.ai). Antes do CORS e do json de 100 MB: nao e para browsers,
+// e tem chave, limite de pedidos e limite de tamanho proprios. Ver docs/mcp-claude.md.
+app.use('/api/mcp', mcpRoutes);
 // CORS: aceita FRONTEND_URL e a versao staging. Nao usa '*' (com credentials
 // seria rejeitado pelo browser de qualquer forma).
 const allowedOrigins = [
