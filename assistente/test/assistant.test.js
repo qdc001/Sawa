@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Assistant } from '../src/assistant.js';
+import { buildArgs, readNews } from '../src/claude.js';
 import { Store } from '../src/store.js';
 import { startToolServer } from '../src/tools.js';
 
@@ -26,7 +27,7 @@ async function setup(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zn-'))) {
       }
       if (name === 'set_leiz_for_conversation') { w.leiz.push(a); return ok({ leizOn: a.enabled }); }
       if (name === 'view_image') return a.messageId === 'img1' ? { ok: true, json: {}, text: '{}', content: [{ type: 'text', text: '{}' }, { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' }] } : { ok: false, text: 'Mensagem nao encontrada', content: [] };
-      if (name === 'check_delivery') return ok({ messages: a.messageIds.map((id) => ({ messageId: id, name: 'X', phoneLast4: '1234', status: 'DELIVERED' })) });
+      if (name === 'check_delivery') return ok({ messages: a.messageIds.map((id) => ({ messageId: id, name: 'X', phoneLast4: '1234', status: w.status?.[id] || 'DELIVERED' })) });
       throw new Error(name);
     },
   };
@@ -147,6 +148,33 @@ test('os paragrafos chegam inteiros ao dono e ao estudante, sem repetir os digit
   w.script = async () => { await w.call('ver_conversas'); await w.call('propor_respostas', { respostas: [{ contactId: 'c1', texto, contexto: '••1234. Aceitou a rotina' }] }); w.script = null; return ''; };
   assert.match(await w.write('ve'), /\*1\. Paula \(…1234\)\*: Aceitou a rotina\n> Boa, Paula! 😊\n> \n> Já podes/);
   await w.write('sim'); assert.equal(w.sent[0].text, texto); w.tools.close();
+});
+
+test('uma conversa retomada usa sempre as instrucoes novas', () => {
+  const a = buildArgs({ model: 'm', instr: 'i', mcp: 'c', sessionId: 'S1' });
+  assert.equal(a[a.indexOf('--system-prompt-snapshot') + 1], 'off'); assert.deepEqual(a.slice(-2), ['--resume', 'S1']);
+});
+
+test('novidades: cada actualizacao e contada uma vez', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zn-')); assert.equal(readNews(d, ''), null);
+  fs.writeFileSync(path.join(d, 'novidades.md'), '## c\n- tres\n\n## b\n- dois\n\n## a\n- um\n');
+  assert.deepEqual(readNews(d, ''), { id: 'c', text: '- tres' }); assert.deepEqual(readNews(d, 'a'), { id: 'c', text: '- tres\n- dois' }); assert.equal(readNews(d, 'c'), null);
+  const w = await setup(); w.bot.news = readNews(d, ''); await w.bot.start(); assert.equal(w.store.data.newsSeen, 'c');
+  await w.write('ola'); assert.match(w.prompts.at(-1).p, /Foste actualizado[\s\S]*- tres/);
+  await w.write('ola'); assert.doesNotMatch(w.prompts.at(-1).p, /Foste actualizado/); w.tools.close();
+});
+
+test('entregas: volta a verificar uma vez, e so avisa do que correu mal', async () => {
+  const w = await setup(); w.status = { 's-c1': 'SENT', 's-c2': 'SENT' };
+  w.propose(); await w.write('ve'); await w.write('sim'); w.said.length = 0;
+  await w.bot.recheck(); assert.equal(w.said.length, 0, 'ainda nao e hora');
+  const due = () => { w.store.data.checks[0].at = 0; };
+  due(); w.store.data.batch.awaiting = true; await w.bot.recheck(); assert.equal(w.said.length, 0, 'espera pela aprovacao pendente'); w.store.data.batch.awaiting = false;
+  w.bot.store = w.store = new Store(w.dir); due(); w.status = { 's-c1': 'FAILED', 's-c2': 'SENT' };
+  await w.bot.recheck(); assert.match(w.said[0], /Falharam: X[\s\S]*sem confirmação: X/); assert.equal(w.store.data.checks.length, 0);
+  await w.bot.recheck(); assert.equal(w.said.length, 1);
+  w.store.data.checks = [{ at: 0, ids: ['s-c1'] }]; w.status = {}; await w.bot.recheck(); assert.equal(w.said.length, 1, 'tudo entregue: silencio');
+  w.tools.close();
 });
 
 test('falha do Claude avisa o dono e continua a funcionar', async () => {

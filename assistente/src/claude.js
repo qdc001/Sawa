@@ -15,6 +15,23 @@ export function buildInstructions(appDir, dataDir) {
   ].filter(Boolean).join('\n\n---\n\n');
 }
 
+// Sem "--system-prompt-snapshot off", uma conversa retomada usa para sempre as
+// instrucoes do primeiro dia e ignora as novas.
+export const buildArgs = ({ model, instr, mcp, sessionId }) => ['-p', '--output-format', 'json', '--model', model,
+  '--append-system-prompt-file', instr, '--system-prompt-snapshot', 'off',
+  '--tools', '', '--strict-mcp-config', '--mcp-config', mcp, '--allowedTools', TOOLS.join(','), '--permission-mode', 'dontAsk', '--max-turns', '60',
+  ...(sessionId ? ['--resume', sessionId] : [])];
+
+// O que mudou desde a ultima versao que o assistente viu (novidades.md, a mais recente primeiro).
+export function readNews(appDir, seen) {
+  const f = path.join(appDir, 'novidades.md');
+  if (!fs.existsSync(f)) return null;
+  const all = fs.readFileSync(f, 'utf8').replace(/\r/g, '').split(/^## /m).slice(1).map((x) => { const [id, ...rest] = x.split('\n'); return { id: id.trim(), text: rest.join('\n').trim() }; });
+  const i = all.findIndex((x) => x.id === seen);
+  const fresh = i === -1 ? all.slice(0, 1) : all.slice(0, i);
+  return fresh.length ? { id: fresh[0].id, text: fresh.map((x) => x.text).join('\n') } : null;
+}
+
 export class Claude {
   constructor({ bin = 'claude', model, dataDir, appDir, tools, timeoutMs = 15 * 60_000, extraEnv = {} }) {
     Object.assign(this, { bin, model, dataDir, appDir, tools, timeoutMs, extraEnv });
@@ -28,9 +45,7 @@ export class Claude {
     fs.writeFileSync(instr, buildInstructions(this.appDir, this.dataDir), { mode: 0o600 });
     const mcp = path.join(this.dataDir, 'mcp.json');
     fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { zn: { type: 'http', url: this.tools.url, headers: { Authorization: 'Bearer ${ZN_TOOLS_TOKEN}' } } } }));
-    const args = ['-p', '--output-format', 'json', '--model', this.model, '--append-system-prompt-file', instr,
-      '--tools', '', '--strict-mcp-config', '--mcp-config', mcp, '--allowedTools', TOOLS.join(','), '--permission-mode', 'dontAsk', '--max-turns', '60',
-      ...(sessionId ? ['--resume', sessionId] : [])];
+    const args = buildArgs({ model: this.model, instr, mcp, sessionId });
     // So o que o Claude precisa: a chave do Klaru fica de fora.
     const env = { ...Object.fromEntries(['PATH', 'HOME', 'LANG', 'TZ', 'SystemRoot', 'TEMP', 'TMP', 'CLAUDE_CODE_OAUTH_TOKEN'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
       CLAUDE_CONFIG_DIR: this.home, DISABLE_AUTOUPDATER: '1', MAX_MCP_OUTPUT_TOKENS: '100000', MCP_TOOL_TIMEOUT: '200000', ZN_TOOLS_TOKEN: this.tools.token, ...this.extraEnv };

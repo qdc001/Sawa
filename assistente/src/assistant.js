@@ -15,8 +15,8 @@ export function splitText(text, max = 3800) {
 }
 
 export class Assistant {
-  constructor({ klaru, claude, store, gapMs = 12_000, closedGapMs = 35_000, deliveryMs = 60_000, noticeMs = 25_000 }) {
-    Object.assign(this, { klaru, claude, store, gapMs, closedGapMs, deliveryMs, noticeMs });
+  constructor({ klaru, claude, store, gapMs = 12_000, closedGapMs = 35_000, deliveryMs = 60_000, recheckMs = 3_600_000, noticeMs = 25_000, news = null }) {
+    Object.assign(this, { klaru, claude, store, gapMs, closedGapMs, deliveryMs, recheckMs, noticeMs, news });
   }
   get s() { return this.store.data; }
 
@@ -33,6 +33,10 @@ export class Assistant {
     const unsure = (s.batch?.items || []).filter((i) => i.status === 'sending');
     for (const i of unsure) i.status = 'unknown';
     if (!s.cursor) s.cursor = (await this.klaru.inbox('')).cursor;
+    if (this.news) {
+      s.notes.push(`Foste actualizado desde a última conversa. O que mudou (se o dono perguntar, diz-lho):\n${this.news.text}`);
+      s.newsSeen = this.news.id; this.news = null;
+    }
     const wasBusy = s.busy; s.busy = false; this.store.save();
     if (unsure.length) await this.say(`Reiniciei a meio de um envio. Não sei se saiu: ${unsure.map(label).join(', ')}. Confirma no Klaru; eu não reenvio.`);
     else if (wasBusy) await this.say('Reiniciei a meio do teu pedido. Manda-o outra vez, por favor.');
@@ -155,7 +159,30 @@ export class Assistant {
     const bad = all.filter((m) => m.status === 'FAILED').map((m) => `${m.name} (…${m.phoneLast4})`);
     const got = all.filter((m) => ['DELIVERED', 'READ'].includes(m.status)).length;
     const text = `📬 Chegaram ${got} de ${ids.length}.${bad.length ? ` Falharam: ${bad.join(', ')}.` : got < ids.length ? ' As outras saíram e ainda não têm confirmação.' : ''}`;
+    // As que ainda nao chegaram voltam a ser vistas mais tarde.
+    const open = ids.filter((id) => !['DELIVERED', 'READ', 'FAILED'].includes(all.find((m) => m.messageId === id)?.status));
+    if (open.length) this.s.checks.push({ at: Date.now() + this.recheckMs, ids: open });
     this.s.notes.push(text); this.store.save();
     await this.say(text);
+  }
+
+  async recheck() {
+    const s = this.s, c = s.checks[0];
+    if (!c || Date.now() < c.at) return;
+    // Um aviso agora tirava o sentido ao "sim" que o dono esta prestes a dar.
+    if (s.batch?.awaiting && Date.now() - s.batch.shownAt < 1_800_000) return;
+    const all = [];
+    for (let i = 0; i < c.ids.length; i += 20) all.push(...((await this.klaru.tool('check_delivery', { messageIds: c.ids.slice(i, i + 20) })).json?.messages || []));
+    const name = (m) => `${m.name || 'Sem nome'} (…${m.phoneLast4})`;
+    const bad = all.filter((m) => m.status === 'FAILED').map(name);
+    const open = all.filter((m) => !['DELIVERED', 'READ', 'FAILED'].includes(m.status)).map(name);
+    const lost = c.ids.length - all.length;
+    s.checks.shift();
+    const lines = [];
+    if (bad.length) lines.push(`Falharam: ${bad.join(', ')}.`);
+    if (open.length) lines.push(`Continuam sem confirmação: ${open.join(', ')}.`);
+    if (lost > 0) lines.push(`Não consegui ver o estado de ${lost}.`);
+    s.notes.push(`Voltei a verificar as entregas. ${lines.join(' ') || 'As que faltavam já chegaram.'}`); this.store.save();
+    if (lines.length) await this.say(`📬 Voltei a verificar as entregas. ${lines.join(' ')}`);
   }
 }
