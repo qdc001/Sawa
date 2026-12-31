@@ -22,3 +22,7 @@ Não definir `ANTHROPIC_API_KEY`: passaria à frente da subscrição.
 `estado.json`, `correccoes.md`, a sessão do Claude e `privado/historico-recente.md` e `privado/historico-antigo.md`. O histórico tem nomes de estudantes e os últimos 4 dígitos: copia-se à mão para o volume e nunca entra no git.
 
 Só pode haver uma cópia do serviço a correr. Testes: `npm test`.
+
+## Actualizar as instruções
+
+Cada mudança que o assistente deva conhecer leva uma entrada nova no topo de `novidades.md` (`## AAAA-MM-DD-n`). No arranque seguinte ele recebe só as que ainda não viu.

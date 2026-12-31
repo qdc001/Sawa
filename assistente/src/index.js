@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Assistant } from './assistant.js';
-import { Claude } from './claude.js';
+import { Claude, readNews } from './claude.js';
 import { Klaru } from './klaru.js';
 import { Store } from './store.js';
 import { startToolServer } from './tools.js';
@@ -20,7 +20,7 @@ if (!fs.existsSync(path.join(dataDir, 'privado/historico-recente.md'))) console.
 
 const tools = await startToolServer({ klaru, store, dataDir });
 const claude = new Claude({ model: process.env.CLAUDE_MODEL || 'claude-opus-5-6', dataDir, appDir, tools });
-const assistant = new Assistant({ klaru, claude, store });
+const assistant = new Assistant({ klaru, claude, store, news: readNews(appDir, store.data.newsSeen) });
 
 let stop = false;
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop = true; });
@@ -29,7 +29,7 @@ let started = false, fails = 0;
 while (!stop) {
   try {
     if (!started) { await assistant.start(); started = true; console.log('Assistente pronto.'); }
-    await assistant.poll(); fails = 0;
+    await assistant.poll(); await assistant.recheck(); fails = 0;
   } catch (e) { fails++; if (fails === 1 || fails % 20 === 0) console.error(`[ligacao] ${e.message} (${fails}x)`); }
   await sleep(Math.min(4000 * 2 ** Math.min(fails, 4), 60_000));
 }
