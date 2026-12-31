@@ -142,6 +142,13 @@ test('imagens: o Claude ve-as, e uma imagem do dono nunca aprova', async () => {
   w.tools.close();
 });
 
+test('os paragrafos chegam inteiros ao dono e ao estudante, sem repetir os digitos', async () => {
+  const w = await setup(); const texto = 'Boa, Paula! 😊\n\nJá podes começar.\n\nQuando é o exame?';
+  w.script = async () => { await w.call('ver_conversas'); await w.call('propor_respostas', { respostas: [{ contactId: 'c1', texto, contexto: '••1234. Aceitou a rotina' }] }); w.script = null; return ''; };
+  assert.match(await w.write('ve'), /\*1\. Paula \(…1234\)\*: Aceitou a rotina\n> Boa, Paula! 😊\n> \n> Já podes/);
+  await w.write('sim'); assert.equal(w.sent[0].text, texto); w.tools.close();
+});
+
 test('falha do Claude avisa o dono e continua a funcionar', async () => {
   const w = await setup(); w.script = async () => { throw new Error('limite atingido'); };
   assert.match(await w.write('ola'), /Não consegui[\s\S]*limite atingido/);

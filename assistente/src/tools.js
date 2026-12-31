@@ -26,6 +26,8 @@ export function checkText(text) {
     if (!SITES.test(m.replace(/^https?:\/\//i, ''))) return `endereco que nao e nosso: ${m}`;
   }
   if (/sherone precisa de ti|resposta que eu proponho|\b(ok|nao|não|editar)\s+\d{4}\b/i.test(t)) return 'parece um aviso interno da Leiz';
+  // Texto corrido: o dono quer paragrafos separados por uma linha em branco (31/12).
+  if (t.length > 140 && !/\n\s*\n/.test(t) && (t.match(/[.!?](?=\s|$)/g) || []).length >= 3) return 'texto corrido: separa a saudacao, a ideia e a pergunta com uma linha em branco';
   if (/\[NOME\]|\{[^}\n]*\}|<<|\[[a-záéíóúçãõ _]+\]/i.test(t)) return 'tem um campo por preencher';
   return null;
 }
@@ -93,8 +95,8 @@ export function buildTools({ klaru, store, dataDir }) {
   reg('propor_respostas', 'Prepara as respostas para o dono aprovar. NAO envia. Substitui a lista anterior. O programa mostra ao dono cada texto numerado, exactamente como o escreveres aqui, por isso nao repitas os textos na tua mensagem. Para mudar um texto, propoe a lista outra vez.',
     {
       respostas: z.array(z.object({
-        contactId: id, contexto: z.string().max(300).describe('O que o estudante disse ou precisa, numa frase curta para o dono.'),
-        texto: z.string().describe('O texto exacto para o estudante.'),
+        contactId: id, contexto: z.string().max(300).describe('O que o estudante disse ou precisa, numa frase curta para o dono. Sem o nome nem os digitos: o programa ja os mostra.'),
+        texto: z.string().describe('O texto exacto para o estudante, com uma linha em branco entre paragrafos.'),
         devolverLeiz: z.boolean().default(true).describe('false deixa a conversa com a equipa.'),
       })).max(40).default([]),
       leiz: z.array(z.object({ contactId: id, ligar: z.boolean() })).max(20).default([]).describe('Ligar ou desligar a Leiz numa conversa, so se o dono pedir.'),
@@ -107,7 +109,7 @@ export function buildTools({ klaru, store, dataDir }) {
         const bad = !k?.lastId ? 'le a conversa primeiro' : seen.has(r.contactId) ? 'contacto repetido' : checkText(r.texto);
         if (bad) { problems.push({ contactId: r.contactId, problema: bad }); continue; }
         seen.add(r.contactId);
-        items.push({ kind: 'reply', contactId: r.contactId, name: k.name, last4: k.last4, lastId: k.lastId, open24: k.open24, context: maskPhones(r.contexto), text: r.texto.trim(), handBack: r.devolverLeiz });
+        items.push({ kind: 'reply', contactId: r.contactId, name: k.name, last4: k.last4, lastId: k.lastId, open24: k.open24, context: maskPhones(r.contexto).replace(/^[•…]+\d{4}\s*[.:,-]?\s*(?=\D)/, ''), text: r.texto.trim(), handBack: r.devolverLeiz });
       }
       for (const l of a.leiz) {
         const k = s.known[l.contactId];
