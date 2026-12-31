@@ -61,8 +61,10 @@ export class Assistant {
   }
 
   async handle(msgs) {
-    const unread = msgs.filter((m) => !m.text.trim());
-    const text = msgs.map((m) => m.text.trim()).filter(Boolean).join('\n');
+    const line = (m) => (m.kind === 'image'
+      ? `[o dono enviou uma imagem: vê-a com ver_imagem, messageId ${m.id}]${m.text.trim() && m.text.trim() !== '[Imagem]' ? `\n${m.text.trim()}` : ''}` : m.text.trim());
+    const unread = msgs.filter((m) => !line(m));
+    const text = msgs.map(line).filter(Boolean).join('\n');
     if (!text) return this.say('Recebi, mas não consegui ler. Escreve em texto, por favor.');
 
     const b = this.s.batch;

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-const TOOLS = ['ver_conversas', 'ler_conversa', 'propor_respostas', 'pedir_confirmacao', 'ver_entregas', 'procurar_historico', 'guardar_correccao'].map((t) => `mcp__zn__${t}`);
+const TOOLS = ['ver_conversas', 'ler_conversa', 'ver_imagem', 'propor_respostas', 'pedir_confirmacao', 'ver_entregas', 'procurar_historico', 'guardar_correccao'].map((t) => `mcp__zn__${t}`);
 
 export function buildInstructions(appDir, dataDir) {
   const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');

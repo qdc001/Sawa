@@ -5,6 +5,7 @@
 
 import prisma from './prisma';
 import { AppError } from '../middleware/errorHandler';
+import { isImage } from './messageImage';
 import { isHandoffContact } from './leizpro/engine';
 import { createMessage, transcribeMessage } from '../routes/messages';
 
@@ -64,7 +65,7 @@ export async function ownerInbox(user: { id: string; workspaceId: string }, afte
       try { text = m.transcription || await transcribeMessage(user.workspaceId, m.id); }
       catch { text = ''; }
     }
-    messages.push({ id: m.id, at: m.createdAt.toISOString(), kind: audio ? 'audio' : m.type === 'TEXT' ? 'text' : 'other', text });
+    messages.push({ id: m.id, at: m.createdAt.toISOString(), kind: audio ? 'audio' : isImage(m) ? 'image' : m.type === 'TEXT' ? 'text' : 'other', text });
   }
   return { cursor: new Date(Math.max(since.getTime(), ...rows.map((r) => r.createdAt.getTime()))).toISOString(), messages };
 }
