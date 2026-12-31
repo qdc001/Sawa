@@ -157,3 +157,39 @@ export async function syncPayTask(workspaceId: string, contactId: string, st: Le
     console.error('[leizpro] tarefa de pagamento falhou para', contactId, e?.message || e);
   }
 }
+
+// Quando as tarefas de um contacto nao devem existir, porque o follow-up nao vai
+// sair (28/12: 21 atrasadas que ninguem ia fazer).
+export function tasksPaused(o: {
+  lastInbound: boolean; lastText: string; handled: boolean; teamOn: boolean;
+  lastOut: { type: string; createdAt: Date } | null; fitsPackage: boolean; fitsPay: boolean; fuStage: boolean; now?: Date;
+}): { regua: boolean; pay: boolean } {
+  // Uma pergunta do estudante pára sempre o follow-up, mesmo "tratada" (Guida: "??").
+  const waiting = (o.lastInbound && (!o.handled || /\?/.test(o.lastText))) || o.teamOn;
+  if (waiting || !o.lastOut) return { regua: true, pay: true };
+  // Com follow-ups por etapa e sem mensagem nossa ha mais de 10 dias, so pode sair a
+  // Reactivacao: a "Régua 3/3" ja nao acontece (Meldy, Sarima).
+  const now = (o.now || new Date()).getTime();
+  const etapaOver = o.fuStage && o.lastOut.createdAt.getTime() < now - 10 * 86_400_000;
+  return { regua: etapaOver || (o.lastOut.type !== 'DOCUMENT' && !o.fitsPackage), pay: !o.fitsPay };
+}
+
+const OPEN_LEIZ_TASKS = {
+  status: { not: 'COMPLETED' as const },
+  OR: [{ description: { contains: `[${MARK} ` } }, { description: { contains: `[${PAY_MARK} ` } }],
+};
+
+// Leizy desligada nesta conversa (ou contacto sem follow-ups): as tarefas saem.
+export async function clearLeizTasks(contactId: string): Promise<void> {
+  await prisma.task.deleteMany({ where: { contactId, ...OPEN_LEIZ_TASKS } });
+}
+
+// Contactos que ja sairam dos 25 dias que o agendador revê: ninguem fecha as tarefas
+// deles. So as atrasadas ha mais de 1 dia.
+export async function clearOrphanLeizTasks(reviewedContactIds: string[], now = new Date()): Promise<number> {
+  if (!reviewedContactIds.length) return 0;
+  const r = await prisma.task.deleteMany({
+    where: { contactId: { not: null, notIn: reviewedContactIds }, dueAt: { lt: new Date(now.getTime() - 86_400_000) }, ...OPEN_LEIZ_TASKS },
+  });
+  return r.count;
+}

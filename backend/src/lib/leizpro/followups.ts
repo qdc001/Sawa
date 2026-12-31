@@ -29,9 +29,9 @@ import {
 } from './engine';
 import { decisionSlot, parseTimeChoice, slotLabel } from './schedule';
 import { moveToStage, syncStage, syncReguaStage, syncPayStage } from './pipeline';
-import { syncReguaTasks, syncPayTask } from './reguaTasks';
+import { syncReguaTasks, syncPayTask, tasksPaused, clearLeizTasks, clearOrphanLeizTasks } from './reguaTasks';
 
-import { WELCOME_RE, parseWelcome, accessDue, accessStale } from './access';
+import { WELCOME_RE, EXTEND_HINT, parseWelcome, parseExtension, extendAccess, accessDue, accessStale } from './access';
 import { inSendWindow } from './fuTiming';
 
 // Mensagem do estudante "tratada": a Sherone decidiu nao responder (wait), ou a
@@ -197,6 +197,52 @@ async function startAccessFromWelcome(): Promise<void> {
   }
 }
 
+// 4a2. A equipa acrescentou dias ("... termina a 3 de Janeiro"): nova data de fim.
+// So para quem ja tem acesso com data; os outros nao recebem mensagens de renovacao.
+export async function extendAccessFromTeam(): Promise<void> {
+  const msgs = await prisma.message.findMany({
+    where: {
+      direction: 'OUTBOUND', isInternal: false, status: { not: 'FAILED' }, createdAt: { gte: new Date(Date.now() - 3 * 86_400_000) },
+      content: { contains: EXTEND_HINT, mode: 'insensitive' },
+    },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, contactId: true, content: true, createdAt: true, contact: { select: { workspaceId: true } } },
+    take: 500,
+  });
+  const seen = new Set<string>();
+  for (const m of msgs) {
+    if (!m.contactId || seen.has(m.contactId)) continue;
+    const end = parseExtension(m.content || '', m.createdAt);
+    if (!end) continue;
+    seen.add(m.contactId);
+    const contactId = m.contactId;
+    const workspaceId = m.contact?.workspaceId;
+    if (!workspaceId || !(await isLeizProWorkspace(workspaceId))) continue;
+    await withContactLock(contactId, async () => {
+      const done = await prisma.aiSalesSuggestion.findFirst({
+        where: { contactId, actionPayload: { path: ['extendMsgId'], equals: m.id } }, select: { id: true },
+      });
+      if (done) return;
+      const st = await loadState(workspaceId, contactId);
+      const access = st.access ? extendAccess(st.access, end, m.createdAt) : null;
+      if (!access) return;
+      // Um "obrigada" a este aviso nao e resposta a mensagem de renovacao.
+      const wasRenew = st.lastKey === 'renew1' || st.lastKey === 'renew2';
+      const next = { ...st, access, ...(st.step === 'active' && wasRenew ? { lastKey: null, lastQuestion: null, retries: 0 } : {}) };
+      const lead = await prisma.lead.findFirst({ where: { contactId }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+      await prisma.aiSalesSuggestion.create({
+        data: {
+          workspaceId, contactId, leadId: lead?.id || null,
+          parts: [] as any, action: 'wait', productFileIds: [] as any,
+          actionPayload: { leizpro: next, extendMsgId: m.id } as any,
+          reasoning: `A equipa acrescentou dias ao acesso: termina a ${end.toLocaleDateString('pt-PT', { timeZone: 'Africa/Maputo' })}. A renovação passa a contar desta data.`,
+          principlesUsed: [] as any, modelUsed: 'leizpro:acesso', status: 'APPROVED', decidedAt: new Date(),
+        },
+      });
+    });
+  }
+}
+
 // 4b. A meio do acesso e renovacao.
 async function runAccessMessages(io: any, disabled: (ws: string, c: string) => Promise<boolean>): Promise<void> {
   const since = new Date(Date.now() - 75 * 86_400_000);
@@ -357,6 +403,7 @@ export async function runLeizProFollowups(io: any): Promise<void> {
     await startReguaForManualPackages().catch((e) => console.error('[leizpro] regua manual falhou:', e?.message || e));
     await cleanupPendingReguaWithoutContext().catch((e) => console.error('[leizpro] limpeza da regua falhou:', e?.message || e));
     await startAccessFromWelcome().catch((e) => console.error('[leizpro] boas-vindas falhou:', e?.message || e));
+    await extendAccessFromTeam().catch((e) => console.error('[leizpro] dias acrescentados falhou:', e?.message || e));
     await discardStalePending().catch((e) => console.error('[leizpro] limpeza de pendentes falhou:', e?.message || e));
     await remindStaleHandoffs().catch((e) => console.error('[leizpro] lembrete de passagens falhou:', e?.message || e));
 
@@ -379,6 +426,9 @@ export async function runLeizProFollowups(io: any): Promise<void> {
     const leadOf = new Map<string, string>();
     for (const l of leadRows) if (l.contactId && !leadOf.has(l.contactId)) leadOf.set(l.contactId, l.id);
     const rows = groups.map((g) => ({ workspaceId: g.workspaceId, contactId: g.contactId, leadId: leadOf.get(g.contactId) || null }));
+    await clearOrphanLeizTasks(rows.map((r) => r.contactId))
+      .then((n) => { if (n) console.log(`[leizpro] tarefas: ${n} atrasada(s) de conversas antigas removida(s)`); })
+      .catch((e) => console.error('[leizpro] limpeza de tarefas antigas falhou:', e?.message || e));
     const disabledBy = new Map<string, string[]>();
     for (const r of rows) {
       try {
@@ -388,7 +438,7 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           const ws = await prisma.workspace.findUnique({ where: { id: r.workspaceId }, select: { aiSalesDisabledConversationIds: true } });
           disabledBy.set(r.workspaceId, Array.isArray(ws?.aiSalesDisabledConversationIds) ? ws!.aiSalesDisabledConversationIds as string[] : []);
         }
-        if (disabledBy.get(r.workspaceId)!.includes(r.contactId)) continue;
+        if (disabledBy.get(r.workspaceId)!.includes(r.contactId)) { await clearLeizTasks(r.contactId); continue; }
         // A pessoa da equipa que recebe os avisos: nunca follow-ups.
         if (await isHandoffContact(r.workspaceId, r.contactId)) continue;
         // Numeros da propria Zona Nerd (titular dos canais de pagamento): nunca follow-ups.
@@ -398,25 +448,29 @@ export async function runLeizProFollowups(io: any): Promise<void> {
           if (/(871443442|858395481)\b/.test(num)) continue;
         }
         const st = await loadState(r.workspaceId, r.contactId);
+        let payOff = false;
         // Tarefas da regua (cria as que faltam a quem ja estava na regua).
         // Regua/pagamento parados por agora: estudante a espera de resposta, equipa a
         // escrever, ou a nossa ultima mensagem nao e dos pacotes -> sem tarefas atrasadas.
         {
-          const lastAny = await prisma.message.findFirst({ where: { contactId: r.contactId, isInternal: false }, orderBy: { createdAt: 'desc' }, select: { direction: true, createdAt: true } });
+          const lastAny = await prisma.message.findFirst({ where: { contactId: r.contactId, isInternal: false }, orderBy: { createdAt: 'desc' }, select: { direction: true, createdAt: true, content: true } });
           // "Sim" ao dia combinado (a Sherone decidiu nao responder) nao e estar a espera.
           const handledIn = lastAny?.direction === 'INBOUND' && !!(await prisma.aiSalesSuggestion.findFirst({
             where: { contactId: r.contactId, modelUsed: { startsWith: 'leizpro' }, createdAt: { gte: lastAny.createdAt }, OR: HANDLED_OR }, select: { id: true },
           }));
           const lo = await prisma.message.findFirst({
             where: { contactId: r.contactId, direction: 'OUTBOUND', isInternal: false, NOT: { status: 'FAILED' } },
-            orderBy: { createdAt: 'desc' }, select: { content: true, type: true },
+            orderBy: { createdAt: 'desc' }, select: { content: true, type: true, createdAt: true },
           });
-          const waiting = (lastAny?.direction === 'INBOUND' && !handledIn) || (await teamTookOver(r.contactId));
-          const reguaOff = waiting || !lo || (lo.type !== 'DOCUMENT' && !lastOutFitsStage('package', lo.content || ''));
-          await syncReguaTasks(r.workspaceId, r.contactId, st, reguaOff);
+          const off = tasksPaused({
+            lastInbound: lastAny?.direction === 'INBOUND', lastText: lastAny?.content || '', handled: handledIn, teamOn: await teamTookOver(r.contactId),
+            lastOut: lo, fitsPackage: lastOutFitsStage('package', lo?.content || ''), fitsPay: lastOutFitsStage('pay', lo?.content || ''), fuStage: !!st.fu?.stage,
+          });
+          await syncReguaTasks(r.workspaceId, r.contactId, st, off.regua);
           // Pagamento: sem follow-up possivel (estudante/equipa a escrever, ou a nossa ultima
           // mensagem nao e dos canais nem um follow-up de pagamento) -> sem tarefa atrasada.
-          if (st.step === 'paying' && (waiting || !lo || !lastOutFitsStage('pay', lo.content || ''))) await syncPayTask(r.workspaceId, r.contactId, st, true);
+          payOff = off.pay;
+          if (st.step === 'paying' && payOff) await syncPayTask(r.workspaceId, r.contactId, st, true);
         }
         if (st.step === 'pdf_sent') {
           // "Régua n" so quando o contacto foi mesmo enviado (aprovado ou automatico).
@@ -460,7 +514,8 @@ export async function runLeizProFollowups(io: any): Promise<void> {
 
         if (st.step === 'paying') {
           await syncPayStage(r.workspaceId, r.contactId, st);
-          await syncPayTask(r.workspaceId, r.contactId, st);
+          // Com o mesmo `payOff`: sem isto a tarefa apagada acima voltava a cada volta (28/12).
+          await syncPayTask(r.workspaceId, r.contactId, st, payOff);
         }
         // 3. Follow-ups por etapa (inclui o pagamento e o Premio Embaixador).
         if (fuStageOf(st)) {

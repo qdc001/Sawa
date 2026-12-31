@@ -182,7 +182,7 @@ ok(fuStageOf({ ...INITIAL_STATE, step: 'diagnosis', lastKey: 'greeting', lastQue
 
 // ---- Guia v34: acesso activo (boas-vindas da equipa) ------------------------------
 {
-  const { parseWelcome, accessDue, accessStale } = require('../lib/leizpro/access');
+  const { parseWelcome, parseExtension, extendAccess, whenEnds, accessDue, accessStale } = require('../lib/leizpro/access');
   const { accessTurn } = require('../lib/leizpro/engine');
   const loc = (d: Date | null) => d ? d.toLocaleString('pt-PT', { timeZone: 'Africa/Maputo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit' }) : 'null';
   const sent = new Date('2026-11-24T09:30:00Z'); // 11h30 Maputo
@@ -224,6 +224,24 @@ ok(fuStageOf({ ...INITIAL_STATE, step: 'diagnosis', lastKey: 'greeting', lastQue
   const rn = accessTurn(st, 'renew1');
   ok(rn.parts[0].includes('Biologia e Química') && rn.parts[0].includes('24 de dezembro'), 'renovacao: disciplinas e data de fim', rn.parts[0]);
   ok(rn.next.access!.renew === 1 && !!rn.next.access!.renewAt, 'renovacao 1 regista a hora');
+  // Dias acrescentados pela equipa (31/12): os textos que foram mesmo enviados.
+  const xs = new Date('2026-12-31T06:02:00Z');
+  const base = 'Olá, Paula! 😊\n\nA plataforma Znerd já está a funcionar normalmente. Podes voltar a entrar.\n\nAcrescentámos 3 dias ao teu plano: em vez de';
+  const e1 = parseExtension(`${base} terminar a 31 de Dezembro, termina a 3 de Janeiro.\n\nBons estudos!`, xs);
+  ok(loc(e1) === '03/01/2027, 12', 'dias acrescentados: "em vez de terminar a 31 de Dezembro, termina a 3 de Janeiro"', loc(e1));
+  ok(loc(parseExtension(`${base} 25 de Janeiro, termina a 28 de Janeiro. Diz-me se entraste.`, xs)) === '28/01/2027, 12', 'dias acrescentados: "em vez de 25 de Janeiro, termina a 28 de Janeiro"');
+  ok(loc(parseExtension('Adicionei mais 2 dias ao teu acesso, termina no dia 5/1.', xs)) === '05/01/2027, 12', 'dias acrescentados: "termina no dia 5/1"');
+  ok(parseExtension('Os dias sem acesso serão acrescentados ao teu período. Aviso-te aqui.', xs) === null, 'promessa sem data: nada muda');
+  ok(parseExtension('Olá, Paula! O teu acesso a Química termina no dia 31 de dezembro, daqui a 3 dias.', xs) === null, 'mensagem de renovacao: nao acrescenta dias');
+  ok(parseExtension('Acrescentámos 3 dias ao teu plano. Bons estudos!', xs) === null, 'sem data nova: nada muda');
+  const p0 = { start: '2026-12-01T06:45:39.737Z', end: '2026-12-31T10:00:00.000Z', subjects: 'Química e Matemática', mid: true, renew: 1, renewAt: '2026-12-30T06:40:26.650Z' };
+  const p1 = extendAccess(p0, e1, xs);
+  ok(!!p1 && p1.renew === 0 && !p1.renewAt && p1.mid && p1.subjects === p0.subjects && loc(new Date(p1.end)) === '03/01/2027, 12', 'novo fim: renovacao recomeca, disciplinas ficam', JSON.stringify(p1));
+  const pd = accessDue(p1, false);
+  ok(pd?.key === 'renew1' && loc(pd.at) === '31/12/2026, 12', 'novo fim 3/1: renovacao a 31/12, sem "termina hoje" a 31/12', JSON.stringify(pd));
+  ok(extendAccess(p1, e1, xs) === null, 'mesma mensagem outra vez: nada muda');
+  ok(extendAccess({ ...p0, start: '2027-01-02T08:00:00Z', end: '2027-01-02T09:00:00Z' }, e1, xs) === null, 'aviso de antes de um acesso novo: ignorado');
+  ok(whenEnds(p1, new Date('2026-12-31T10:00:00Z')) === 'daqui a 3 dias' && whenEnds(p1, new Date('2027-01-02T10:00:00Z')) === 'amanhã' && whenEnds(p1, new Date('2027-01-03T08:00:00Z')) === 'hoje', 'dias que faltam certos quando sai atrasada');
 }
 
 console.log(`\n==== ${total} verificacoes · ${fails} falhas`);

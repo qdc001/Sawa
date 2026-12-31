@@ -47,7 +47,11 @@ function localParts(t: Date) {
 export function parseEndDate(text: string, sentAt: Date): Date | null {
   const s = strip(text);
   const after = s.split(/\bate\b/).slice(1).join(' ate ');
-  if (!after) return null;
+  return after ? readDay(after, sentAt) : null;
+}
+
+// Dia no inicio do texto (ja sem acentos): "24/12", "dia 24 de dezembro (de 2026)".
+function readDay(after: string, sentAt: Date): Date | null {
   const now = localParts(sentAt);
   let d: number, m: number, y: number | null = null;
   const num = after.match(/^\s*(?:o\s+)?(?:dia\s+)?(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?/);
@@ -85,6 +89,35 @@ export function parseWelcome(text: string, sentAt: Date, months: 1 | 2 | null, f
   }
   if (!end || end.getTime() <= sentAt.getTime()) return null;
   return { start: sentAt.toISOString(), end: end.toISOString(), subjects: parseSubjects(text) || fallbackSubjects, mid: false, renew: 0 };
+}
+
+// A equipa deu mais dias (31/12: a plataforma esteve em baixo): "Acrescentamos 3
+// dias ao teu plano: em vez de terminar a 31 de Dezembro, termina a 3 de Janeiro".
+// So conta com as duas partes: os dias acrescentados e a nova data de fim.
+export const EXTEND_HINT = 'dias ao teu ';
+export function parseExtension(text: string, sentAt: Date): Date | null {
+  const s = strip(text);
+  if (!/\b(acrescent|adicion|prolong)[a-z]*\s+(?:mais\s+)?\d{1,2}\s+dias? ao teu (plano|acesso|periodo|pacote)\b/.test(s)) return null;
+  const m = s.match(/\btermina\s+(?:a|no|em)?\s*(?=(?:dia\s+)?\d)/);
+  if (!m) return null;
+  const end = readDay(s.slice(m.index! + m[0].length), sentAt);
+  return end && end.getTime() > sentAt.getTime() ? end : null;
+}
+
+// Nova data de fim: a renovacao volta a contar a partir dela. null = nada muda
+// (mensagem de antes deste acesso, ou data que nao e mais tarde do que a actual).
+export function extendAccess(a: Access, end: Date, sentAt: Date): Access | null {
+  if (sentAt.getTime() < new Date(a.start).getTime() || end.getTime() <= new Date(a.end).getTime()) return null;
+  const { renewAt: _old, ...rest } = a;
+  return { ...rest, end: end.toISOString(), renew: 0 };
+}
+
+// "daqui a 3 dias" certo mesmo quando a mensagem sai atrasada (30/12: disse
+// "daqui a 3 dias" na vespera do fim).
+export function whenEnds(a: Access, now = new Date()): string {
+  const day = (t: Date) => { const p = localParts(t); return Date.UTC(p.y, p.m, p.d); };
+  const n = Math.round((day(new Date(a.end)) - day(now)) / DAY);
+  return n <= 0 ? 'hoje' : n === 1 ? 'amanhã' : `daqui a ${n} dias`;
 }
 
 export type AccessKey = 'accessMid' | 'renew1' | 'renew2';

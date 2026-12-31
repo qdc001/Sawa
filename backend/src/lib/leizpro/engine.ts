@@ -31,7 +31,7 @@ import { syncStage } from './pipeline';
 import { CODE_MARK, LINK_MARK, handleInboundReferral, fillReferralMarks } from './referral';
 import { proposeSlots, decisionSlot, parseTimeChoice, slotLabel, type Slot } from './schedule';
 import { payDayAt } from './fuTiming';
-import { type Access, type AccessKey, daysLeft } from './access';
+import { type Access, type AccessKey, daysLeft, whenEnds } from './access';
 
 // Textos em uso nesta volta (guia + edicoes do painel). Definido em runTurn
 // antes de decide(), que e sincrono, por isso nao ha mistura entre conversas.
@@ -1814,7 +1814,8 @@ function accessVars(st: LeizProState): Record<string, string> {
 // Mensagem do acompanhamento (a meio / renovacao), para o agendador.
 export function accessTurn(st: LeizProState, key: AccessKey): { parts: string[]; next: LeizProState } {
   const a = st.access!;
-  const parts = fill(CUR[key], st, { ...vars(st), ...accessVars(st) });
+  let parts = fill(CUR[key], st, { ...vars(st), ...accessVars(st) });
+  if (key === 'renew1') parts = parts.map((p) => p.replace(/daqui a 3 dias/gi, whenEnds(a)));
   const access: Access = key === 'accessMid' ? { ...a, mid: true }
     : key === 'renew1' ? { ...a, mid: true, renew: 1, renewAt: new Date().toISOString() }
     : { ...a, mid: true, renew: 2 };
@@ -2508,14 +2509,19 @@ export async function handBackToLeiz(workspaceId: string, contactId: string, lea
     orderBy: { createdAt: 'desc' }, take: 80,
     select: { content: true, type: true, fileName: true, createdAt: true },
   });
-  const { WELCOME_RE, parseWelcome } = await import('./access');
+  const { WELCOME_RE, parseWelcome, parseExtension, extendAccess } = await import('./access');
   const welcome = outs.find((m) => WELCOME_RE.test(m.content || ''));
   const payIdx = outs.findIndex((m) => /871443442|858395481|canais de pagamento/i.test(m.content || ''));
   const pdfIdx = outs.findIndex((m) => m.type === 'DOCUMENT' && /pacote/i.test(m.fileName || ''));
   let summary: string;
   let inferredHit = false;
   if (welcome) {
-    const access = parseWelcome(welcome.content || '', welcome.createdAt, st.snMonths, st.examSubjects?.length ? st.examSubjects.join(' e ') : null);
+    let access = parseWelcome(welcome.content || '', welcome.createdAt, st.snMonths, st.examSubjects?.length ? st.examSubjects.join(' e ') : null);
+    // Dias acrescentados pela equipa depois das boas-vindas (da mais antiga para a mais recente).
+    for (const m of [...outs].reverse()) {
+      const end = access && parseExtension(m.content || '', m.createdAt);
+      if (access && end) access = extendAccess(access, end, m.createdAt) || access;
+    }
     st = { ...st, step: access ? 'active' : 'followup', access: access || st.access };
     summary = access ? 'acesso activo (boas-vindas encontradas)' : 'boas-vindas sem data de fim: segue como conta criada';
   } else if (outs.some((m) => PAID_RE.test(m.content || ''))) {
