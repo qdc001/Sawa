@@ -9,6 +9,7 @@ import prisma from './prisma';
 import { AppError } from '../middleware/errorHandler';
 import { createMessage, transcribeMessage } from '../routes/messages';
 import { handBackAndReply } from '../routes/salesAgent';
+import { isOwnerContact } from './assistantOwner';
 import { hasInternalAlertText, isHandoffContact, isLeizProWorkspace, withContactLock } from './leizpro/engine';
 
 export type McpUser = { id: string; workspaceId: string };
@@ -161,7 +162,7 @@ async function listUnanswered(user: McpUser, a: { since?: string; limit: number;
     if (m.direction !== 'INBOUND' || !m.contact) continue;
     if (ignore.has(m.contact.id)) excluded.ignoreList++;
     else if (isGroup(m.contact)) excluded.groups++;
-    else if (await isHandoffContact(user.workspaceId, m.contact.id)) excluded.teamContact++;
+    else if (isOwnerContact(m.contact) || await isHandoffContact(user.workspaceId, m.contact.id)) excluded.teamContact++;
     else open.push(m);
   }
 
@@ -243,6 +244,7 @@ async function readConversation(user: McpUser, a: { contactId: string; limit: nu
 async function sendReply(user: McpUser, io: any, a: { contactId: string; text: string; expectedLastMessageId: string; handBack: boolean }) {
   const contact = await getContact(user, a.contactId);
   if (isGroup(contact)) throw new AppError('Esta ferramenta nao envia para grupos', 400);
+  if (isOwnerContact(contact)) throw new AppError('Este contacto e o do dono, nao e um estudante', 400);
   if (!a.text.trim()) throw new AppError('O texto esta vazio', 400);
   if (hasInternalAlertText(a.text)) throw new AppError('O texto parece um aviso interno da Leiz e nao pode ir para o estudante', 400);
 

@@ -1,0 +1,4 @@
+node_modules/
+# Historico com dados de estudantes: so no volume do servidor, nunca no git
+privado/
+data/

@@ -503,9 +503,14 @@ export async function maybeTriggerSalesSuggestion(opts: {
     // "EDITAR 1234 ..."): trata a decisao e a Leiz nunca lhe responde (02/12).
     {
       const lz = await import('./leizpro/engine');
-      if (await lz.isHandoffContact(opts.workspaceId, opts.contactId)) {
+      const { isAssistantOwner, isLeizCommand } = await import('./assistantOwner');
+      const isOwner = await isAssistantOwner(opts.workspaceId, opts.contactId);
+      const isTeam = await lz.isHandoffContact(opts.workspaceId, opts.contactId);
+      if (isOwner || isTeam) {
         const txt = opts.triggerMessageContent ?? (opts.triggerMessageId
           ? (await prisma.message.findUnique({ where: { id: opts.triggerMessageId }, select: { content: true } }))?.content || '' : '');
+        // O dono fala com o assistente (lib/assistantOwner.ts): so "OK 1234" e parecidos sao para a Leiz.
+        if (isOwner && !(isTeam && isLeizCommand(txt))) return;
         await lz.handleTeamReply(opts.workspaceId, txt || '', opts.io).catch((e: any) => console.error('[leizpro] resposta da equipa falhou:', e?.message || e));
         return;
       }

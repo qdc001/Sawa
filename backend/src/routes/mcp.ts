@@ -12,6 +12,7 @@ import rateLimit from 'express-rate-limit';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import prisma from '../lib/prisma';
 import { buildMcpServer, McpUser } from '../lib/mcpTools';
+import { ownerInbox, ownerReply } from '../lib/assistantOwner';
 
 const MIN_KEY_LENGTH = 32;
 
@@ -76,6 +77,14 @@ router.post('/', express.json({ limit: '1mb' }), async (req: Request, res: Respo
     console.error('[mcp] pedido falhou:', e?.message || e);
     if (!res.headersSent) rpcError(res, 500, 'Erro interno do servidor');
   }
+});
+
+// Conversa do dono com o assistente (Claude Code num servidor), pelo WhatsApp.
+router.get('/owner/inbox', async (req, res, next) => {
+  try { res.json(await ownerInbox(res.locals.mcpUser as McpUser, String(req.query.after || ''))); } catch (e) { next(e); }
+});
+router.post('/owner/reply', express.json({ limit: '100kb' }), async (req, res, next) => {
+  try { res.json(await ownerReply(res.locals.mcpUser as McpUser, req.body?.text, req.app.get('io'))); } catch (e) { next(e); }
 });
 
 // Sem sessoes nao ha stream para abrir (GET) nem sessao para fechar (DELETE).
