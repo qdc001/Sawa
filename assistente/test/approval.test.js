@@ -27,6 +27,13 @@ test('na duvida nao envia', () => {
   assert.equal(p('sim', { confirm: [44] }), null);
 });
 
+test('texto corrido e recusado, com paragrafos passa', () => {
+  const a = 'Boa, Salvado! 😊', b = 'Para Medicina, a tua rotina pode ser: segunda, quarta e sexta, Química; terça, quinta e sábado, Biologia; domingo, revês os erros.', c = 'Em que dia é o teu exame?';
+  assert.match(checkText([a, b, c].join(' ')), /texto corrido/);
+  assert.equal(checkText([a, b, c].join('\n\n')), null);
+  assert.equal(checkText('Boa, Ana! 😊 Já consegues entrar no site?'), null);
+});
+
 test('textos perigosos sao recusados', () => {
   assert.equal(checkText('Podes pagar por M-Pesa: 858395481 ou e-Mola 871443442. São 1.500 MT.'), null);
   assert.equal(checkText('Vê em https://znerd.heysawa.com/pacotes. Bom estudo!'), null);
