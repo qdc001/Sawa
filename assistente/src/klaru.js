@@ -17,7 +17,7 @@ export class Klaru {
       const text = r.content?.[0]?.text || '';
       let json = null;
       try { json = JSON.parse(text); } catch { /* erro em texto simples */ }
-      return { ok: !r.isError, json, text };
+      return { ok: !r.isError, json, text, content: r.content || [] };
     } finally { await client.close().catch(() => {}); }
   }
 

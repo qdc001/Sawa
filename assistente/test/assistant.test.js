@@ -25,6 +25,7 @@ async function setup(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zn-'))) {
         w.sent.push(a); return ok({ sent: true, messageId: `s-${a.contactId}` });
       }
       if (name === 'set_leiz_for_conversation') { w.leiz.push(a); return ok({ leizOn: a.enabled }); }
+      if (name === 'view_image') return a.messageId === 'img1' ? { ok: true, json: {}, text: '{}', content: [{ type: 'text', text: '{}' }, { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' }] } : { ok: false, text: 'Mensagem nao encontrada', content: [] };
       if (name === 'check_delivery') return ok({ messages: a.messageIds.map((id) => ({ messageId: id, name: 'X', phoneLast4: '1234', status: 'DELIVERED' })) });
       throw new Error(name);
     },
@@ -124,6 +125,20 @@ test('ferramentas: textos perigosos, correccoes, Leiz e historico', async () => 
   w.script = async () => { await w.call('propor_respostas', { leiz: [{ contactId: 'c3', ligar: false }] }); w.script = null; return ''; };
   assert.match(await w.write('desliga a Leiz na Marta'), /Desligar a Leiz/); assert.equal(w.leiz.length, 0);
   await w.write('sim'); assert.deepEqual(w.leiz, [{ contactId: 'c3', enabled: false }]);
+  w.tools.close();
+});
+
+test('imagens: o Claude ve-as, e uma imagem do dono nunca aprova', async () => {
+  const w = await setup();
+  const c = new Client({ name: 't', version: '1' });
+  await c.connect(new StreamableHTTPClientTransport(new URL(w.tools.url), { requestInit: { headers: { Authorization: `Bearer ${w.tools.token}` } } }));
+  const r = await c.callTool({ name: 'ver_imagem', arguments: { messageId: 'img1' } });
+  assert.deepEqual(r.content.map((x) => x.type), ['text', 'image']); assert.equal(r.content[1].mimeType, 'image/png');
+  assert.equal((await c.callTool({ name: 'ver_imagem', arguments: { messageId: 'zz' } })).isError, true); await c.close();
+  w.propose(); await w.write('ve');
+  await w.write('sim, envia todas', { kind: 'image', id: 'img1' }); assert.equal(w.sent.length, 0);
+  assert.match(w.prompts.at(-1).p, /ver_imagem, messageId img1\]\nsim, envia todas/);
+  await w.write('[Imagem]', { kind: 'image', id: 'img2' }); assert.match(w.prompts.at(-1).p, /messageId img2\]$/);
   w.tools.close();
 });
 
